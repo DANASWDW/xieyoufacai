@@ -1,37 +1,73 @@
 import AppKit
+import CoreGraphics
 import AVFoundation
 
 let defaults = UserDefaults.standard
 let artNames = ["Cabin", "Aurora", "Twilight"]
 let artLabels = ["蓝夜木屋", "极光森林", "暮色灯火"]
-// Draw only into the image owned by NSStatusBarButton. There is no
-// desktop overlay, window tracking, or screen-capture permission.
-private enum MenuBarSnow {
-    static let size = NSSize(width: 19, height: 17)
-    static func icon(at seconds: Double, count: Int) -> NSImage {
-        let image = NSImage(size:size, flipped:false) { rect in
-            NSBezierPath(rect:rect).addClip()
-            for i in 0..<count {
-                let seed = Double(i)
-                let speed = 5.2 + Double(i % 4) * 1.85
-                let travel = (seconds*speed + Double((i*71) % 191)*0.11).truncatingRemainder(dividingBy:20)
-                let x = 2.3 + Double((i*47)%139)*0.102 + 0.9*sin(seconds*1.2+seed*1.7)
-                let y = 18.1-travel
-                let radius = i%4 == 0 ? 1.10 : (i%3 == 0 ? 0.82 : 0.60)
-                let fade = max(0, min(1, min(y/2, (17-y)/2)))
-                guard fade > 0 else { continue }
-                NSColor.black.withAlphaComponent(0.87*fade).setFill()
-                NSBezierPath(ovalIn:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)).fill()
-            }
-            return true
+// Only the outermost four points of the menu-bar reservation are drawn.
+private enum TopEdge {
+    static let height: CGFloat = 4
+
+    static func segments(on screen: NSScreen) -> [NSRect] {
+        let frame = screen.frame
+        guard frame.maxY - screen.visibleFrame.maxY >= 18 else { return [] }
+        let spans: [NSRect]
+        if screen.safeAreaInsets.top > 0 {
+            spans = [screen.auxiliaryTopLeftArea,screen.auxiliaryTopRightArea].compactMap { $0 }
+        } else {
+            spans = [frame]
         }
-        image.isTemplate = true
-        return image
+        return spans.compactMap { span in
+            let left = ceil(max(span.minX+3, frame.minX+6))
+            let right = floor(min(span.maxX-3, frame.maxX-6))
+            guard right-left > 12 else { return nil }
+            return CGRect(x:left,y:frame.maxY-height,width:right-left,height:height)
+        }
     }
 }
+
+private final class TopEdgeWindow: NSWindow {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
+private final class TopEdgeSnowView: NSView {
+    var frameTime: Double = 0
+    var intensity = 10
+    var salt: Double = 0
+    override var isOpaque: Bool { false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Clip even at rounded edges of individual particles.
+        NSBezierPath(rect:bounds).addClip()
+        let n = max(3, Int(bounds.width/640*Double(intensity)))
+        for i in 0..<n {
+            let seed = Double(i) + salt
+            let speed = 2.0 + Double(i%6)*0.47
+            let travel = (frameTime*speed + Double((i*83)%301)*0.12).truncatingRemainder(dividingBy:6)
+            let position = sin(seed*138.417)*43758.5453
+            let x = 2 + (position-floor(position))*max(1,bounds.width-4) + sin(frameTime*0.83+seed)*1.15
+            let y = 5-travel
+            let opacity = max(0,min(1,min(y/0.8,(4-y)/0.8)))
+            guard opacity > 0 else { continue }
+            let radius = i%4 == 0 ? 0.94 : 0.60
+            NSColor.black.withAlphaComponent(0.33*opacity).setFill()
+            NSBezierPath(ovalIn:CGRect(x:x-radius-0.5,y:y-radius-0.5,width:radius*2+1,height:radius*2+1)).fill()
+            NSColor.white.withAlphaComponent(0.94*opacity).setFill()
+            NSBezierPath(ovalIn:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)).fill()
+        }
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem!
     private var timer: Timer?
+    private var edges: [NSWindow] = []
+    private var currentSegments: [NSRect] = []
+    private var lastLayout: Double = -1
+    private var pausedForSession = false
     private var snow = true
     private var density = 10
     private var player: AVAudioPlayer?
@@ -47,45 +83,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.toolTip = "Annan 雪夜桌面"
         status.button?.setAccessibilityLabel("Annan 雪夜桌面")
+        status.button?.image = NSImage(systemSymbolName:"snowflake",accessibilityDescription:"Annan 雪夜桌面")
+        NotificationCenter.default.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        workspace.addObserver(self,selector:#selector(sessionInactivated(_:)),name:NSWorkspace.sessionDidResignActiveNotification,object:nil)
+        workspace.addObserver(self,selector:#selector(sessionActivated(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
         apply()
-        if smoke { runMenuBarSmokeTest() }
+        if smoke { runTopEdgeSmokeTest() }
     }
 
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate() }
+    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges() }
 
-    private func drawSnow(at seconds: Double) {
-        status.button?.image = MenuBarSnow.icon(at:seconds,count:density)
+    private func removeEdges() {
+        for w in edges { w.orderOut(nil) }
+        edges.removeAll()
+        currentSegments.removeAll()
+    }
+
+    @objc private func layoutChanged(_ n: Notification) { updateLayout() }
+    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges() }
+    @objc private func sessionActivated(_ n: Notification) { pausedForSession=false; updateLayout() }
+
+    private func updateLayout() {
+        let next = (snow && !pausedForSession) ? NSScreen.screens.flatMap(TopEdge.segments(on:)) : []
+        guard next != currentSegments else { return }
+        removeEdges()
+        currentSegments=next
+        for (i,rect) in next.enumerated() {
+            let w=TopEdgeWindow(contentRect:rect,styleMask:.borderless,backing:.buffered,defer:false)
+            w.isReleasedWhenClosed=false
+            w.animationBehavior = .none
+            w.isOpaque=false; w.backgroundColor = .clear
+            w.hasShadow=false; w.ignoresMouseEvents=true; w.hidesOnDeactivate=false
+            w.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.mainMenuWindow))+1)
+            w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
+            let canvas=TopEdgeSnowView(frame:CGRect(origin:.zero,size:rect.size))
+            canvas.salt=Double(i)*191.1
+            canvas.intensity=density
+            w.contentView=canvas
+            w.setFrame(rect,display:true)
+            w.orderFrontRegardless()
+            edges.append(w)
+        }
     }
 
     @objc private func tick(_ t: Timer) {
-        guard snow, status.isVisible, status.button?.window?.isVisible == true else { return }
-        drawSnow(at:ProcessInfo.processInfo.systemUptime-startTime)
+        guard snow, !pausedForSession else { return }
+        let now=ProcessInfo.processInfo.systemUptime-startTime
+        if now-lastLayout > 0.5 { updateLayout(); lastLayout=now }
+        for w in edges {
+            guard let canvas=w.contentView as? TopEdgeSnowView else { continue }
+            canvas.frameTime=now
+            canvas.intensity=density
+            canvas.needsDisplay=true
+        }
     }
 
-    private func runMenuBarSmokeTest() {
+    private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
-            if let error { FileHandle.standardError.write(Data(("Menu bar test failed: " + error + "\n").utf8)) }
-            else { print("Menu bar test passed: native status item, changing snow frames, square slot, start/stop, no overlay window, bundled art and audio.") }
+            if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
+            else { print("Top-edge test passed: only four points at screen top, notch exclusion, pass-through input, changing snow frames, pause/resume, bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
-        guard let button=status.button, let statusWindow=button.window, statusWindow.isVisible,
-              status.length == NSStatusItem.squareLength,
-              (status.menu?.numberOfItems ?? 0) >= 8 else { finish("native menu item unavailable") }
-        guard !NSApp.windows.contains(where:{ $0 !== statusWindow && $0.isVisible }) else { finish("unexpected app window") }
-        drawSnow(at:0)
-        guard let first=button.image?.tiffRepresentation, button.image?.isTemplate == true,
-              button.image?.size == MenuBarSnow.size,
-              let pixels = NSBitmapImageRep(data:first),
-              (0..<pixels.pixelsWide).contains(where: { x in
-                  (0..<pixels.pixelsHigh).contains(where: { y in (pixels.colorAt(x:x,y:y)?.alphaComponent ?? 0) > 0.2 })
-              }) else { finish("missing snow pixels") }
-        drawSnow(at:0.63)
-        guard let second=button.image?.tiffRepresentation, first != second, timer?.isValid == true else { finish("no animation") }
+        guard status.button != nil, status.length == NSStatusItem.squareLength, !edges.isEmpty else { finish("menu-bar edge unavailable") }
+        guard edges.allSatisfy({ w in
+            let valid = NSScreen.screens.contains { screen in
+                TopEdge.segments(on:screen).contains(w.frame) &&
+                abs(w.frame.maxY - screen.frame.maxY) < 0.2 &&
+                w.frame.minY >= screen.visibleFrame.maxY
+            }
+            return valid && w.isVisible && w.ignoresMouseEvents && w.frame.height == TopEdge.height
+        }) else { finish("invalid edge frames: " + edges.map { "\($0.frame) visible=\($0.isVisible)" }.joined(separator:", ") + " expected " + String(describing:currentSegments)) }
+        guard let view=edges.first?.contentView as? TopEdgeSnowView else { finish("snow canvas missing") }
+        func bitmap(at time: Double) -> NSBitmapImageRep? {
+            view.frameTime=time
+            guard let rep=view.bitmapImageRepForCachingDisplay(in:view.bounds) else { return nil }
+            view.cacheDisplay(in:view.bounds,to:rep)
+            return rep
+        }
+        guard let a=bitmap(at:0), let b=bitmap(at:0.46), a.tiffRepresentation != b.tiffRepresentation,
+              (0..<a.pixelsWide).contains(where: { x in
+                  (0..<a.pixelsHigh).contains(where: { y in (a.colorAt(x:x,y:y)?.alphaComponent ?? 0) > 0.2 })
+              }) else { finish("edge snow frames not rendered") }
         toggleSnow()
-        guard timer == nil, button.image != nil, status.length == NSStatusItem.squareLength else { finish("pause did not retain menu item") }
+        guard timer == nil, edges.isEmpty, status.button?.image != nil else { finish("pause did not clear edge") }
         toggleSnow()
-        guard timer?.isValid == true else { finish("failed to resume") }
+        guard timer?.isValid == true, !edges.isEmpty else { finish("resume did not restore edge") }
         for name in artNames {
             guard let url = Bundle.main.url(forResource:name,withExtension:"jpg"), NSImage(contentsOf:url)?.isValid == true
             else { finish("missing art: " + name) }
@@ -105,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults.set(density,forKey:"menuBarDensity")
         }
         if snow {
-            drawSnow(at:ProcessInfo.processInfo.systemUptime-startTime)
+            updateLayout()
             if timer == nil {
                 let t=Timer(timeInterval:1.0/16.0,target:self,selector:#selector(tick(_:)),userInfo:nil,repeats:true)
                 t.tolerance=0.012
@@ -115,12 +200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             timer?.invalidate()
             timer=nil
-            status.button?.image=NSImage(systemSymbolName:"snowflake",accessibilityDescription:"Annan 雪夜桌面")
+            removeEdges()
         }
         let m=NSMenu()
         let title=NSMenuItem(title:"Annan 雪夜桌面",action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
-        m.addItem(item("菜单栏飘雪",#selector(toggleSnow),state:snow))
+        m.addItem(item("顶部外沿飘雪",#selector(toggleSnow),state:snow))
         m.addItem(item("切换雪量：\(density == 6 ? "小雪" : density == 10 ? "中雪" : "大雪")",#selector(changeDensity)))
         m.addItem(.separator())
         for (i,name) in artLabels.enumerated() {
