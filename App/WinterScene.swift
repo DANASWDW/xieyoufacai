@@ -134,10 +134,10 @@ final class FrostScene {
                     banks[ledge.id]=old
                 } else {
                     let shade=CAShapeLayer(), snow=CAShapeLayer(), shine=CAShapeLayer()
-                    shade.fillColor=CGColor(red:0.025,green:0.10,blue:0.20,alpha:0.28)
-                    snow.fillColor=CGColor(red:0.86,green:0.94,blue:1,alpha:0.98)
+                    shade.fillColor=SnowProfile.shadow
+                    snow.fillColor=SnowProfile.frost
                     shine.fillColor=nil
-                    shine.strokeColor=CGColor(gray:1,alpha:0.93); shine.lineWidth=1.2
+                    shine.strokeColor=SnowProfile.highlight; shine.lineWidth=1.2
                     let ice=CAShapeLayer()
                     ice.fillColor=CGColor(red:0.65,green:0.86,blue:1,alpha:0.76)
                     let bulbs=[CGColor(red:1,green:0.72,blue:0.26,alpha:1),

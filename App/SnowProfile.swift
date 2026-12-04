@@ -2,13 +2,16 @@ import CoreGraphics
 
 // The same smooth profile and deposition rule are used on window ledges and on the Dock.
 enum SnowProfile {
-    static func shape(_ depths:[CGFloat], at rect:CGRect, lift:CGFloat=0) -> CGPath {
+    static let shadow=CGColor(red:0.025,green:0.10,blue:0.20,alpha:0.28)
+    static let frost=CGColor(red:0.86,green:0.94,blue:1,alpha:0.98)
+    static let highlight=CGColor(gray:1,alpha:0.93)
+    static func shape(_ depths:[CGFloat], at rect:CGRect, lift:CGFloat=0,taperEdges:Bool=true) -> CGPath {
         let p=CGMutablePath()
         guard depths.count>1 else { return p }
         let bottom=rect.minY-1+lift
         p.move(to:CGPoint(x:rect.minX,y:bottom))
         let tops=depths.enumerated().map { i,d in
-            let taper=min(1,CGFloat(min(i,depths.count-1-i)+1)/4)
+            let taper=taperEdges ? min(1,CGFloat(min(i,depths.count-1-i)+1)/4) : 1
             return CGPoint(x:rect.minX+rect.width*CGFloat(i)/CGFloat(depths.count-1),y:rect.minY+lift+d*taper)
         }
         p.addLine(to:tops[0])

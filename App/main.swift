@@ -411,14 +411,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, Dock threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow, Dock threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
         guard let dock=dockStage, dock.isVisible, dock.ignoresMouseEvents,
               let dockView=dock.contentView as? DockWinterView,
-              dock.frame.height==112,
-              NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY >= $0.visibleFrame.minY }),
+              dock.frame.height==112, DockWinterLayout.frame()==dock.frame,
+              NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY + DockWinterLayout.base >= $0.visibleFrame.minY }),
               DockWinterView.houseCount==4,DockWinterView.dogCount==3
         else { finish("Dock winter overlay outside its safe lane") }
         var model=DockWinterModel()
@@ -455,6 +455,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let rows=0..<rep.pixelsHigh, cols=0..<rep.pixelsWide
         guard rows.contains(where: { y in cols.contains(where: { x in (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.4 }) })
         else { finish("Dock scene has no drawn pixels") }
+        let ends=[1,rep.pixelsWide-2]
+        guard ends.allSatisfy({ x in rows.contains(where:{ y in (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.45 }) })
+        else { finish("snow does not meet both Dock edges") }
         toggleDockWinter();guard dockStage==nil else { finish("Dock toggle did not hide the scene") }
         toggleDockWinter();guard dockStage != nil else { finish("Dock toggle did not restore the scene") }
         guard status.button != nil, status.length == NSStatusItem.squareLength, !edges.isEmpty else { finish("menu-bar edge unavailable") }

@@ -1,33 +1,82 @@
 import AppKit
 import CoreGraphics
+import ApplicationServices
 
 enum DockWinterLayout {
-    static func frame() -> CGRect? {
+    static let base:CGFloat=2
+
+    private static func axProperty(_ element:AXUIElement,_ key:String) -> CFTypeRef? {
+        var value:CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element,key as CFString,&value) == .success else { return nil }
+        return value
+    }
+
+    static func measuredDock() -> CGRect? {
+        guard AXIsProcessTrusted(), let primary=NSScreen.screens.first,
+              let dock=NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first else { return nil }
+        let app=AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(app,0.12)
+        guard let bars=axProperty(app,kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        for bar in bars where (axProperty(bar,kAXRoleAttribute) as? String)==kAXListRole {
+            guard let p=axProperty(bar,kAXPositionAttribute),CFGetTypeID(p)==AXValueGetTypeID(),
+                  let z=axProperty(bar,kAXSizeAttribute),CFGetTypeID(z)==AXValueGetTypeID() else {continue}
+            var origin=CGPoint.zero,size=CGSize.zero
+            guard AXValueGetValue(p as! AXValue,.cgPoint,&origin),AXValueGetValue(z as! AXValue,.cgSize,&size) else {continue}
+            let r=CGRect(x:origin.x,y:primary.frame.maxY-origin.y-size.height,width:size.width,height:size.height)
+            if NSScreen.screens.contains(where:{horizontalDock(r,on:$0.frame)}) { return r }
+        }
+        return nil
+    }
+
+    private static func horizontalDock(_ dock:CGRect,on screen:CGRect) -> Bool {
+        dock.intersects(screen) && dock.width>screen.width*0.11 && dock.height>12 &&
+        dock.height<screen.height*0.22 && dock.minY<screen.minY+40 && dock.maxY>screen.minY+18
+    }
+
+    private static func physicalDock() -> CGRect? {
         guard let primary=NSScreen.screens.first else { return nil }
-        let pid=NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first?.processIdentifier
+        let p=NSRunningApplication.runningApplications(withBundleIdentifier:"com.apple.dock").first?.processIdentifier
         let rows=CGWindowListCopyWindowInfo(.optionOnScreenOnly,kCGNullWindowID) as? [[String:Any]] ?? []
-        let dockBounds: [CGRect] = rows.compactMap { row in
-            guard let pid,(row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==pid,
+        return rows.compactMap { row -> CGRect? in
+            guard let p,(row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value==p,
                   (row[kCGWindowLayer as String] as? NSNumber)?.int32Value==CGWindowLevelForKey(.dockWindow),
                   let d=row[kCGWindowBounds as String] as? [String:Any],
-                  let r=CGRect(dictionaryRepresentation:d as CFDictionary)
-            else { return nil }
-            return CGRect(x:r.minX,y:primary.frame.maxY-r.maxY,width:r.width,height:r.height)
-        }
-        for screen in NSScreen.screens {
-            let f=screen.frame
-            if let dock=dockBounds.filter({ $0.intersects(f) && $0.width>f.width*0.12 && $0.height>14 &&
-                $0.height<f.height*0.24 && $0.minY<f.minY+35 }).max(by:{ $0.width<$1.width }) {
-                let w=min(f.width-20,max(510,min(790,dock.width)))
-                let x=max(f.minX+10,min(f.maxX-10-w,dock.midX-w/2))
-                return CGRect(x:x.rounded(),y:ceil(max(screen.visibleFrame.minY,dock.maxY)),width:floor(w),height:112)
-            }
+                  let q=CGRect(dictionaryRepresentation:d as CFDictionary) else { return nil }
+            let r=CGRect(x:q.minX,y:primary.frame.maxY-q.maxY,width:q.width,height:q.height)
+            return NSScreen.screens.contains(where:{horizontalDock(r,on:$0.frame)}) ? r:nil
+        }.max(by:{ $0.width<$1.width })
+    }
+
+    private static func stage(on dock:CGRect) -> CGRect {
+        // The visual snow line sits precisely on the Dock's upper edge.
+        // Two transparent points below the line let the shared profile close cleanly.
+        CGRect(x:dock.minX.rounded(),y:dock.maxY.rounded()-base,width:max(1,dock.width.rounded()),height:112)
+    }
+
+    static func frame() -> CGRect? {
+        guard let primary=NSScreen.screens.first else { return nil }
+        if let dock=measuredDock() ?? physicalDock() { return stage(on:dock) }
+        // New macOS versions may expose the Dock as a single full-display surface.
+        // An install-time geometry sample is available without prompting for additional access.
+        if let sample=UserDefaults.standard.dictionary(forKey:"dockGeometrySample"),
+           let sw=sample["screenWidth"] as? Double, let sh=sample["screenHeight"] as? Double,
+           let cx=sample["offset"] as? Double, let w=sample["width"] as? Double,
+           let y=sample["top"] as? Double, let reserved=sample["reserved"] as? Double,
+           let s=NSScreen.screens.first(where:{ abs($0.frame.width-sw)<1 && abs($0.frame.height-sh)<1 &&
+                                         abs(($0.visibleFrame.minY-$0.frame.minY)-reserved)<6 }),
+           w>0,w<=s.frame.width,y>12 {
+            return stage(on:CGRect(x:s.frame.minX+cx,y:s.frame.minY,width:w,height:y))
         }
         let target=NSScreen.screens.max(by:{ ($0.visibleFrame.minY-$0.frame.minY)<($1.visibleFrame.minY-$1.frame.minY) }) ?? primary
         let f=target.frame
-        let width=min(690,f.width-24)
-        let bottom=target.visibleFrame.minY-f.minY>12 ? target.visibleFrame.minY : f.minY+49
-        return CGRect(x:floor(f.midX-width/2),y:ceil(bottom),width:floor(width),height:112)
+        let reserved=target.visibleFrame.minY-f.minY
+        let count=UserDefaults(suiteName:"com.apple.dock").map { settings in
+            ["persistent-apps","persistent-others","recent-apps"]
+                .reduce(1) { $0 + (settings.array(forKey:$1)?.count ?? 0) }
+        } ?? 0
+        let width=reserved>12 && count>0 ? min(f.width-26,max(240,CGFloat(count)*max(19,reserved-17)+28)) : f.width-26
+        let top=reserved>12 ? target.visibleFrame.minY+3 : f.minY+55
+        return stage(on:CGRect(x:f.midX-width/2,y:f.minY,width:width,height:top-f.minY))
     }
 }
 
@@ -131,8 +180,9 @@ final class DockWinterView: NSView {
         var radius:CGFloat
         var drift:CGFloat
     }
-    private let ground:CGFloat=3
-    private let inset:CGFloat=54
+    private let ground=DockWinterLayout.base
+    private let trafficInset:CGFloat=54
+    private let powderInset:CGFloat=0
     private var falling: [FallingGrain] = []
     private var sweepFlash: (x:CGFloat,born:CGFloat,direction:CGFloat)?
     override var isOpaque: Bool { false }
@@ -142,7 +192,7 @@ final class DockWinterView: NSView {
         let first=last==nil
         last=time
         model.step(dt,snowfall:CGFloat(density)/150,naturalDrift:0.35)
-        let span=bounds.width-inset*2
+        let span=bounds.width-powderInset*2
         if span>180 {
             let n=max(16,min(65,Int(CGFloat(density)*0.26)))
             func grain(atTop:Bool) -> FallingGrain {
@@ -169,7 +219,7 @@ final class DockWinterView: NSView {
     func sweep(from: CGPoint,to: CGPoint,shovel: Bool) {
         let dx=to.x-from.x
         guard abs(dx)>2,min(from.y,to.y)<30,max(from.y,to.y)>1,bounds.width>100 else { return }
-        let removed=model.sweep(fraction:(to.x-inset)/(bounds.width-2*inset),direction:dx,shovel:shovel)
+        let removed=model.sweep(fraction:(to.x-powderInset)/(bounds.width-2*powderInset),direction:dx,shovel:shovel)
         if removed>0.3 { sweepFlash=(to.x,model.clock,dx>=0 ? 1 : -1) }
     }
 
@@ -310,19 +360,20 @@ final class DockWinterView: NSView {
         super.draw(dirtyRect)
         let w=bounds.width
         guard w>200 else { return }
-        let left=inset
-        let right=w-inset
+        let left=trafficInset
+        let right=w-trafficInset
         let span=right-left
         let base=ground
         let t=model.clock
         guard let g=NSGraphicsContext.current?.cgContext else { return }
-        let ledge=CGRect(x:left,y:base,width:span,height:1)
-        g.setFillColor(ink.withAlphaComponent(0.26).cgColor)
-        g.addPath(SnowProfile.shape(model.banks,at:ledge,lift:-1.75));g.fillPath()
-        g.setFillColor(snow.cgColor)
-        g.addPath(SnowProfile.shape(model.banks,at:ledge));g.fillPath()
-        g.setStrokeColor(NSColor.white.withAlphaComponent(0.80).cgColor)
-        g.setLineWidth(1.1);g.addPath(SnowProfile.shape(model.banks,at:ledge,lift:0.1));g.strokePath()
+        let ledge=CGRect(x:0,y:base,width:w,height:1)
+        let continuous=model.banks.map { max(0.95,$0) }
+        g.setFillColor(SnowProfile.shadow)
+        g.addPath(SnowProfile.shape(continuous,at:ledge,lift:-1.75,taperEdges:false));g.fillPath()
+        g.setFillColor(SnowProfile.frost)
+        g.addPath(SnowProfile.shape(continuous,at:ledge,taperEdges:false));g.fillPath()
+        g.setStrokeColor(SnowProfile.highlight)
+        g.setLineWidth(1.2);g.addPath(SnowProfile.shape(continuous,at:ledge,lift:0.1,taperEdges:false));g.strokePath()
 
         for i in 0..<Self.houseCount {
             let x=left+span*[0.15,0.34,0.61,0.81][i]
@@ -372,7 +423,7 @@ final class DockWinterView: NSView {
         }
 
         for f in falling {
-            oval(left+f.x,f.y,f.radius*1.3,f.radius*1.3,snow.withAlphaComponent(0.77))
+            oval(powderInset+f.x,f.y,f.radius*1.3,f.radius*1.3,snow.withAlphaComponent(0.77))
         }
         if let flash=sweepFlash, t-flash.born<0.38 {
             let e=(t-flash.born)/0.38
