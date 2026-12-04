@@ -67,6 +67,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentFields: [NSRect] = []
     private var immersive = true
     private var videoScene = false
+    private var dockWinter = true
+    private var dockStage: NSWindow?
+    private var dockCheckedAt: Double = -1
     private var warmLights = false
     private var demoPanelID: UInt32?
     private let launchScene = CommandLine.arguments.contains("--video-scene")
@@ -79,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSWindow?
     private var snowButton: NSButton?
     private var sceneButton: NSButton?
+    private var dockSnowButton: NSButton?
     private var snowAmount: NSSegmentedControl?
     private var snowScope: NSSegmentedControl?
     private var musicButton: NSButton?
@@ -97,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if defaults.object(forKey:"fullScreenSnow") != nil { immersive=defaults.bool(forKey:"fullScreenSnow") }
         videoScene=defaults.bool(forKey:"videoScene")
         warmLights=defaults.bool(forKey:"warmLights")
-        if smoke { snow=true; immersive=true; videoScene=false; density=150 }
+        if defaults.object(forKey:"dockWinter") != nil { dockWinter=defaults.bool(forKey:"dockWinter") }
+        if smoke { snow=true; immersive=true; videoScene=false; density=150; dockWinter=true }
         if launchScene { videoScene=true; snow=true; immersive=true; density=150 }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.toolTip = "Annan 雪夜桌面"
@@ -128,12 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(item("切换雪量",#selector(changeDensity)))
         m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
         m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
+        m.addItem(item("Dock 冬景：雪屋、推雪车、雪橇",#selector(toggleDockWinter),state:dockWinter))
         return m
     }
 
     @objc private func showControls() {
         if panel == nil {
-            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:420,height:404),
+            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:420,height:438),
                            styleMask:[.titled,.closable,.miniaturizable],
                            backing:.buffered,defer:false)
             w.title="Annan 雪夜桌面"
@@ -149,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let copy=NSStackView(views:[title,subtitle]); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing=3
             let hero=NSStackView(views:[icon,copy]); hero.spacing=10; hero.alignment = .centerY
 
+            let dockBox=NSButton(checkboxWithTitle:"Dock 冬景：雪屋、推雪车、雪橇",target:self,action:#selector(toggleDockWinter))
             let scene=NSButton(checkboxWithTitle:"窗沿积雪与雪人",target:self,action:#selector(toggleVideoScene))
             let toggle=NSButton(checkboxWithTitle:"开启飘雪",target:self,action:#selector(toggleSnow))
             let amounts=NSSegmentedControl(labels:["小雪","中雪","大雪"],trackingMode:.selectOne,target:self,action:#selector(pickDensity(_:)))
@@ -167,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let hint=NSTextField(wrappingLabelWithString:"全屏模式避开状态图标，雪花不会拦截点击。关闭面板后动画继续运行。")
             hint.textColor = .secondaryLabelColor
             hint.maximumNumberOfLines=2
-            let stack=NSStackView(views:[hero,scene,toggle,scopeRow,amountRow,extras,hint])
+            let stack=NSStackView(views:[hero,dockBox,scene,toggle,scopeRow,amountRow,extras,hint])
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing=14
             stack.translatesAutoresizingMaskIntoConstraints=false
             guard let root=w.contentView else { return }
@@ -178,7 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stack.centerYAnchor.constraint(equalTo:root.centerYAnchor),
                 hint.widthAnchor.constraint(lessThanOrEqualToConstant:348)
             ])
-            panel=w; sceneButton=scene; snowButton=toggle; snowAmount=amounts; snowScope=scope; musicButton=music
+            panel=w; sceneButton=scene; dockSnowButton=dockBox; snowButton=toggle; snowAmount=amounts; snowScope=scope; musicButton=music
             w.center()
         }
         syncPanel()
@@ -201,6 +208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func toggleScope(){immersive.toggle();apply()}
 
+    @objc private func toggleDockWinter(){dockWinter.toggle();apply()}
+
     @objc private func toggleLights(){warmLights.toggle();apply()}
 
     @objc private func toggleVideoScene() {
@@ -215,6 +224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func syncPanel() {
         sceneButton?.state=videoScene ? .on : .off
+        dockSnowButton?.state=dockWinter ? .on : .off
         snowButton?.state=snow ? .on : .off
         let index=density == 75 ? 0 : (density == 150 ? 1 : 2)
         snowAmount?.selectedSegment=index
@@ -224,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         musicButton?.state=player?.isPlaying == true ? .on : .off
     }
 
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges(); removeFields() }
+    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges(); removeFields(); removeDockStage() }
 
     private func removeEdges() {
         for w in edges { w.orderOut(nil) }
@@ -272,8 +282,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func layoutChanged(_ n: Notification) { updateLayout() }
-    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields() }
+    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields(); removeDockStage() }
     @objc private func sessionActivated(_ n: Notification) { pausedForSession=false; updateLayout() }
+
+    private func removeDockStage() { dockStage?.orderOut(nil);dockStage=nil }
+
+    private func updateDockStage() {
+        guard snow, dockWinter, !pausedForSession, let frame=DockWinterLayout.frame() else {
+            removeDockStage();return
+        }
+        if let w=dockStage {
+            if w.frame != frame { w.setFrame(frame,display:true) }
+            return
+        }
+        let w=TopEdgeWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
+        w.isReleasedWhenClosed=false;w.isOpaque=false;w.backgroundColor = .clear
+        w.hasShadow=false;w.hidesOnDeactivate=false;w.ignoresMouseEvents=true
+        w.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.floatingWindow))+1)
+        w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
+        w.contentView=DockWinterView(frame:CGRect(origin:.zero,size:frame.size))
+        w.setFrame(frame,display:true)
+        w.orderFrontRegardless()
+        dockStage=w
+    }
 
     private func updateLayout() {
         updateSnowFields()
@@ -304,6 +335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard snow, !pausedForSession else { return }
         let now=ProcessInfo.processInfo.systemUptime-startTime
         if now-lastLayout > 0.5 { updateLayout(); lastLayout=now }
+        if now-dockCheckedAt>1.15 { updateDockStage();dockCheckedAt=now }
+        (dockStage?.contentView as? DockWinterView)?.advance(at:now,density:density)
         for w in fields {
             guard let snowfield=w.contentView as? SnowfallView else { continue }
             snowfield.frost?.lightsEnabled=warmLights
@@ -322,10 +355,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, Dock threshold, bidirectional plowing and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
+        guard let dock=dockStage, dock.isVisible, dock.ignoresMouseEvents,
+              let dockView=dock.contentView as? DockWinterView,
+              dock.frame.height==112,
+              NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY>$0.visibleFrame.minY }),
+              DockWinterView.houseCount==4,DockWinterView.dogCount==3
+        else { finish("Dock winter overlay outside its safe lane") }
+        var model=DockWinterModel()
+        for _ in 0..<150 {
+            model.step(0.02)
+            guard model.pass == .gathering else { finish("plow triggered below one-third height") }
+        }
+        var triggered=false, formationSeen=false
+        for _ in 0..<2400 {
+            let previous=model.pass
+            model.step(0.02)
+            if previous == .gathering && model.pass == .plowing {
+                guard model.maxSnow > DockWinterModel.truckHeight/3 else { finish("early plow") }
+                triggered=true
+            }
+            if model.pass == .forming && model.thrown>0 { formationSeen=true }
+            if model.formed.allSatisfy({$0}) { break }
+        }
+        guard triggered, formationSeen, model.formed.allSatisfy({$0}) else { finish("snow was not pushed and formed on both sides") }
+        dockView.advance(at:0,density:150)
+        guard let rep=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds) else { finish("Dock winter rendering missing") }
+        dockView.cacheDisplay(in:dockView.bounds,to:rep)
+        let rows=0..<rep.pixelsHigh, cols=0..<rep.pixelsWide
+        guard rows.contains(where: { y in cols.contains(where: { x in (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.4 }) })
+        else { finish("Dock scene has no drawn pixels") }
+        toggleDockWinter();guard dockStage==nil else { finish("Dock toggle did not hide the scene") }
+        toggleDockWinter();guard dockStage != nil else { finish("Dock toggle did not restore the scene") }
         guard status.button != nil, status.length == NSStatusItem.squareLength, !edges.isEmpty else { finish("menu-bar edge unavailable") }
         guard edges.allSatisfy({ w in
             let valid = NSScreen.screens.contains { screen in
@@ -353,7 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard NSApp.activationPolicy() == .regular,
               let url=Bundle.main.url(forResource:"WinterDesk",withExtension:"icns"),
               NSImage(contentsOf:url)?.isValid == true,
-              applicationDockMenu(NSApp)?.items.count == 5 else { finish("missing Dock integration") }
+              applicationDockMenu(NSApp)?.items.count == 6 else { finish("missing Dock integration") }
         guard !fields.isEmpty, fields.allSatisfy({ $0.isVisible && $0.ignoresMouseEvents && currentFields.contains($0.frame) }),
               let field=fields.first, let snowView=field.contentView as? SnowfallView
         else { finish("full-screen field missing or intercepts input") }
@@ -387,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = amount(1)
         guard density==150 else { finish("default snow density incorrect") }
         switcher.performClick(nil)
-        guard !snow, timer == nil, edges.isEmpty, fields.isEmpty else { finish("panel toggle failed") }
+        guard !snow, timer == nil, edges.isEmpty, fields.isEmpty, dockStage==nil else { finish("panel toggle failed") }
         switcher.performClick(nil)
         guard snow, !edges.isEmpty, !fields.isEmpty else { finish("panel resume failed") }
         toggleVideoScene()
@@ -451,7 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults.set(immersive,forKey:"fullScreenSnow")
             defaults.set(videoScene,forKey:"videoScene")
             defaults.set(warmLights,forKey:"warmLights")
+            defaults.set(dockWinter,forKey:"dockWinter")
         }
+        updateDockStage()
         if snow {
             updateLayout()
             if timer == nil {
@@ -472,6 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(item("打开控制面板",#selector(showControls)))
         m.addItem(item("窗沿暖色彩灯",#selector(toggleLights),state:warmLights))
         m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
+        m.addItem(item("Dock 冬景：雪屋、推雪车、雪橇",#selector(toggleDockWinter),state:dockWinter))
         m.addItem(item("开启飘雪",#selector(toggleSnow),state:snow))
         m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
         m.addItem(item("切换雪量：\(density == 75 ? "小雪" : density == 150 ? "中雪" : "大雪")",#selector(changeDensity)))
