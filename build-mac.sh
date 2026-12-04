@@ -16,8 +16,14 @@ APP="$STAGE/nanoerDong.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" App/main.swift App/Season.swift App/Snowfall.swift App/WinterScene.swift App/DockWinter.swift App/SnowProfile.swift -o "$APP/Contents/MacOS/nanoerDong"
 cp Art/WinterLullaby.wav "$APP/Contents/Resources/"
-xcrun swift Art/MakeAppIcon.swift "$STAGE/WinterDesk.iconset"
-iconutil -c icns "$STAGE/WinterDesk.iconset" -o "$APP/Contents/Resources/WinterDesk.icns"
+ICONSET="$STAGE/Caishen.iconset"
+mkdir "$ICONSET"
+for edge in 16 32 128 256 512; do
+  sips -z "$edge" "$edge" Art/Caishen.png --out "$ICONSET/icon_${edge}x${edge}.png" >/dev/null
+  retina="$((edge*2))"
+  sips -z "$retina" "$retina" Art/Caishen.png --out "$ICONSET/icon_${edge}x${edge}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Caishen.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,10 +33,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>org.annan.winterdesk</string>
 <key>CFBundleExecutable</key><string>nanoerDong</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.5</string>
-<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>0.8.6</string>
+<key>CFBundleVersion</key><string>16</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>CFBundleIconFile</key><string>WinterDesk.icns</string>
+<key>CFBundleIconFile</key><string>Caishen.icns</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

@@ -96,6 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let startTime = ProcessInfo.processInfo.systemUptime
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        if let url=Bundle.main.url(forResource:"Caishen",withExtension:"icns"),
+           let icon=NSImage(contentsOf:url) {
+            NSApp.applicationIconImage=icon
+        }
         if defaults.object(forKey:"snow") != nil { snow=defaults.bool(forKey:"snow") }
         let saved = defaults.integer(forKey:"menuBarDensity")
         switch saved {
@@ -523,7 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               Bundle.main.object(forInfoDictionaryKey:"CFBundleName") as? String == "nanoerDong",
               Bundle.main.bundleIdentifier == "org.annan.winterdesk",
               NSApp.activationPolicy() == .regular,
-              let url=Bundle.main.url(forResource:"WinterDesk",withExtension:"icns"),
+              let url=Bundle.main.url(forResource:"Caishen",withExtension:"icns"),
               NSImage(contentsOf:url)?.isValid == true,
               applicationDockMenu(NSApp)?.items.count == 6 else { finish("missing Dock integration") }
         guard !fields.isEmpty, fields.allSatisfy({ $0.isVisible && $0.ignoresMouseEvents && currentFields.contains($0.frame) }),
