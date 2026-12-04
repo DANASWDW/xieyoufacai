@@ -18,6 +18,7 @@ final class SnowfallView: NSView {
     private var previous: Double?
     private var elapsed: CGFloat = 0
     private var appliedDensity = 0
+    private(set) var frost: FrostScene?
     override var isOpaque: Bool { false }
 
     override init(frame: NSRect) {
@@ -39,14 +40,14 @@ final class SnowfallView: NSView {
             ctx.fillEllipse(in:CGRect(x:inset,y:inset,width:48-inset*2,height:48-inset*2))
         } else {
             ctx.setStrokeColor(CGColor(red:0.94,green:0.98,blue:1,alpha:1))
-            ctx.setLineWidth(4.0)
+            ctx.setLineWidth(3.45)
             ctx.setLineCap(.round)
             for i in 0..<6 {
                 let a=Double(i)*Double.pi/3
                 func p(_ r:CGFloat,_ angle:Double) -> CGPoint { CGPoint(x:center.x+r*cos(angle),y:center.y+r*sin(angle)) }
-                ctx.move(to:center);ctx.addLine(to:p(16,a))
+                ctx.move(to:center);ctx.addLine(to:p(19,a))
                 for sign in [-1.0,1.0] {
-                    ctx.move(to:p(9,a));ctx.addLine(to:p(14,a+sign*0.38))
+                    ctx.move(to:p(9.5,a));ctx.addLine(to:p(16.5,a+sign*0.40))
                 }
             }
             ctx.strokePath()
@@ -57,21 +58,30 @@ final class SnowfallView: NSView {
         return ctx.makeImage()
     }
 
+    func setFrost(_ enabled: Bool) {
+        if enabled {
+            if frost == nil, let layer { frost=FrostScene(parent:layer) }
+        } else {
+            frost?.remove()
+            frost=nil
+        }
+    }
+
     func advance(at time: Double, density: Int) {
         guard let root=layer, bounds.width > 20, bounds.height > 20 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if density != appliedDensity {
-            let target=min(1000,max(40,Int(bounds.width*bounds.height/6200*CGFloat(density)/10)))
+            let target=min(1400,max(50,Int(bounds.width*bounds.height/4700*CGFloat(density)/10)))
             // Seed the whole height on first display; all subsequent flakes enter at the top.
             let fill = grains.isEmpty
             while grains.count < target {
                 let roll=Int.random(in:0..<100)
-                let kind=grains.count < 3 ? grains.count : (roll < 52 ? 0 : (roll < 91 ? 1 : 2))
+                let kind=grains.count < 3 ? grains.count : (roll < 35 ? 0 : (roll < 65 ? 1 : 2))
                 let speed:CGFloat = kind == 0 ? .random(in:26...52) : (kind == 1 ? .random(in:44...86) : .random(in:65...110))
-                let size:CGFloat = kind == 0 ? .random(in:2.3...4.9) : (kind == 1 ? .random(in:4.7...8.4) : .random(in:10.5...16.0))
-                let opacity: Float = kind == 0 ? .random(in:0.23...0.54) : (kind == 1 ? .random(in:0.56...0.87) : .random(in:0.68...0.95))
+                let size:CGFloat = kind == 0 ? .random(in:3.0...5.5) : (kind == 1 ? .random(in:6.5...11.0) : .random(in:15.0...27.0))
+                let opacity: Float = kind == 0 ? .random(in:0.28...0.59) : (kind == 1 ? .random(in:0.59...0.90) : .random(in:0.79...0.98))
                 let sprite=CALayer()
                 sprite.bounds=CGRect(x:0,y:0,width:size,height:size)
                 sprite.contents=Self.sprites[kind]
@@ -99,7 +109,9 @@ final class SnowfallView: NSView {
         for i in grains.indices {
             var s=grains[i]
             s.x+=(wind+s.sway*sin(elapsed*0.94+s.phase))*dt
+            let before=s.y
             s.y-=s.speed*dt
+            if i%3 == 0, frost?.catchFlake(x:s.x,from:before,to:s.y) != nil { s.y = -12 }
             if s.y < -10 {
                 s.y=bounds.height+10+CGFloat.random(in:0...50)
                 s.x = .random(in:-9...bounds.width+9)
