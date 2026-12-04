@@ -217,9 +217,10 @@ final class FrostScene {
             lap=Lap(id:id,started:now,lastBin:0)
         }
         guard var pass=lap,var bank=banks[pass.id] else { lap=nil;truck.isHidden=true;return }
-        let progress=min(1,max(0,(now-pass.started)/3.8))
-        let idx=min(bank.depths.count-1,Int(progress*Double(bank.depths.count-1)))
         let r=bank.ledge.rect
+        let duration=WinterMotion.duration(distance:r.width,minimum:3.8)
+        let progress=min(1,max(0,(now-pass.started)/duration))
+        let idx=min(bank.depths.count-1,Int(progress*Double(bank.depths.count-1)))
         let x=r.minX+CGFloat(progress)*r.width
         CATransaction.begin();CATransaction.setDisableActions(true)
         truck.isHidden=false;truck.position=CGPoint(x:x,y:r.minY+1.6)

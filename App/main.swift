@@ -411,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow, Dock threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, rounded full-width Dock snow, slower shared vehicle speed and deep-snow threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -429,12 +429,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var seeded=DockWinterModel()
         seeded.step(1.1)
         guard seeded.sleighProgress != nil else { finish("sleigh did not enter road") }
-        for _ in 0..<22 { seeded.deposit(fraction:0.5,amount:0.66) }
+        for i in 0..<58 {
+            for _ in 0..<18 { seeded.deposit(fraction:(CGFloat(i)+0.5)/58,amount:0.78) }
+        }
         seeded.step(0.08)
-        guard seeded.maxSnow>DockWinterModel.threshold, seeded.sleighProgress != nil,
-              !seeded.truckInLane else { finish("plow did not give way to the sleigh") }
+        guard seeded.maxSnow>DockWinterModel.threshold,seeded.meanSnow>=DockWinterModel.meanThreshold,
+              seeded.sleighProgress != nil,!seeded.truckInLane else { finish("plow did not give way to the sleigh") }
+        var thin=DockWinterModel()
+        for _ in 0..<24 { thin.deposit(fraction:0.5,amount:0.82) }
+        thin.step(0.05)
+        guard thin.maxSnow>DockWinterModel.threshold,thin.meanSnow<DockWinterModel.meanThreshold,
+              !thin.truckInLane else { finish("a single drift started the truck early") }
+        let dockDistance=dock.frame.width-108
+        thin.step(0.01,pathWidth:dockDistance)
+        guard thin.plowDuration>=9.2,thin.sleighDuration>=19.1,
+              dockDistance/thin.plowDuration<=WinterMotion.vehicleSpeed+0.01,
+              (dockDistance-154)*2/thin.sleighDuration<=WinterMotion.vehicleSpeed+0.01,
+              SnowProfile.lowerAtCorner(0,width:dock.frame.width,radius:DockWinterLayout.corner)>12,
+              SnowProfile.lowerAtCorner(35,width:dock.frame.width,radius:DockWinterLayout.corner)==0
+        else { finish("shared slower speed or rounded Dock corners not applied") }
         var triggered=false, formationSeen=false, outbound=false, inbound=false
-        for _ in 0..<2400 {
+        for _ in 0..<6400 {
             let previous=model.pass
             model.step(0.02)
             if let sleigh=model.sleighProgress {
@@ -442,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if sleigh<0.5 { outbound=true } else { inbound=true }
             }
             if previous == .gathering && model.pass == .plowing {
-                guard model.maxSnow > DockWinterModel.truckHeight/3 else { finish("early plow") }
+                guard model.maxSnow > DockWinterModel.threshold && model.meanSnow>=DockWinterModel.meanThreshold else { finish("early plow") }
                 triggered=true
             }
             if model.pass == .forming && model.thrown>0 { formationSeen=true }
