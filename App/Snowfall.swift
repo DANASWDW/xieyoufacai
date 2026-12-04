@@ -73,9 +73,9 @@ final class SnowfallView: NSView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if density != appliedDensity {
-            let target=min(1400,max(50,Int(bounds.width*bounds.height/4700*CGFloat(density)/10)))
-            // Seed the whole height on first display; all subsequent flakes enter at the top.
-            let fill = grains.isEmpty
+            let target=max(1,Int(min(730,max(12,bounds.width*bounds.height/4700))*CGFloat(density)/100))
+            // Populate all heights on launch and when increasing density; recycled flakes enter at the top.
+            let existing=grains.count
             while grains.count < target {
                 let roll=Int.random(in:0..<100)
                 let kind=grains.count < 3 ? grains.count : (roll < 35 ? 0 : (roll < 65 ? 1 : 2))
@@ -88,18 +88,18 @@ final class SnowfallView: NSView {
                 sprite.contentsGravity = .resizeAspect
                 sprite.contentsScale=2
                 let phase=CGFloat.random(in:0...6.28)
-                let y:CGFloat
-                if fill {
-                    let fraction=(CGFloat(grains.count)+CGFloat.random(in:0..<1))/CGFloat(target)
-                    y=fraction*bounds.height
-                } else { y=bounds.height+size+CGFloat.random(in:0...90) }
+                let fraction=(CGFloat(grains.count-existing)+CGFloat.random(in:0..<1))/CGFloat(max(1,target-existing))
+                let y=fraction*bounds.height
                 let x=CGFloat.random(in:0...bounds.width)
                 sprite.position=CGPoint(x:x,y:y)
                 root.addSublayer(sprite)
                 grains.append(Grain(layer:sprite,x:x,y:y,speed:speed,phase:phase,
                                     sway:.random(in:4...25),spin:kind == 2 ? .random(in:-0.64...0.64) : 0,opacity:opacity))
             }
-            while grains.count > target { grains.removeLast().layer.removeFromSuperlayer() }
+            if grains.count > target {
+                let drops=grains.indices.shuffled().prefix(grains.count-target).sorted(by:>)
+                for index in drops { grains.remove(at:index).layer.removeFromSuperlayer() }
+            }
             appliedDensity=density
         }
         let dt=CGFloat(max(0,min(0.08,previous.map{time-$0} ?? 0)))

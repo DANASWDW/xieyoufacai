@@ -240,18 +240,3 @@ final class FrostScene {
         return g.makeImage()
     }
 }
-
-final class CabinBackdropView: NSView {
-    let image: NSImage
-    init(frame: NSRect, image: NSImage) { self.image=image;super.init(frame:frame) }
-    required init?(coder:NSCoder) { return nil }
-    override var isOpaque: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor(srgbRed:0.045,green:0.09,blue:0.21,alpha:1).setFill()
-        bounds.fill()
-        guard image.size.width>0,image.size.height>0 else { return }
-        let scale=max(bounds.width/image.size.width,bounds.height/image.size.height)
-        let size=CGSize(width:image.size.width*scale,height:image.size.height*scale)
-        image.draw(in:CGRect(x:(bounds.width-size.width)/2,y:(bounds.height-size.height)/2,width:size.width,height:size.height))
-    }
-}

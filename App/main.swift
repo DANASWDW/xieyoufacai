@@ -3,8 +3,6 @@ import CoreGraphics
 import AVFoundation
 
 let defaults = UserDefaults.standard
-let artNames = ["Cabin", "Aurora", "Twilight"]
-let artLabels = ["蓝夜木屋", "极光森林", "暮色灯火"]
 // Only the outermost four points of the menu-bar reservation are drawn.
 private enum TopEdge {
     static let height: CGFloat = 4
@@ -35,14 +33,14 @@ private final class TopEdgeWindow: NSWindow {
 
 private final class TopEdgeSnowView: NSView {
     var frameTime: Double = 0
-    var intensity = 10
+    var intensity = 150
     var salt: Double = 0
     override var isOpaque: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
         // Clip even at rounded edges of individual particles.
         NSBezierPath(rect:bounds).addClip()
-        let n = max(3, Int(bounds.width/640*Double(intensity)))
+        let n = max(3, Int(bounds.width/640*Double(intensity)/10))
         for i in 0..<n {
             let seed = Double(i) + salt
             let speed = 2.0 + Double(i%6)*0.47
@@ -70,15 +68,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var immersive = true
     private var videoScene = false
     private var warmLights = false
-    private var backdrops: [NSWindow] = []
-    private var backdropFrames: [NSRect] = []
     private var demoPanelID: UInt32?
     private let launchScene = CommandLine.arguments.contains("--video-scene")
     private var currentSegments: [NSRect] = []
     private var lastLayout: Double = -1
     private var pausedForSession = false
     private var snow = true
-    private var density = 10
+    private var density = 150
     private var player: AVAudioPlayer?
     private var panel: NSWindow?
     private var snowButton: NSButton?
@@ -86,19 +82,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var snowAmount: NSSegmentedControl?
     private var snowScope: NSSegmentedControl?
     private var musicButton: NSButton?
-    private let wallpaperStore = "wallpaperSnapshots.v1"
     private let smoke = CommandLine.arguments.contains("--desktop-smoke-test")
     private let startTime = ProcessInfo.processInfo.systemUptime
 
     func applicationDidFinishLaunching(_ n: Notification) {
         if defaults.object(forKey:"snow") != nil { snow=defaults.bool(forKey:"snow") }
         let saved = defaults.integer(forKey:"menuBarDensity")
-        if [6,10,15,19].contains(saved) { density=min(saved,15) }
+        switch saved {
+        case 6: density=75
+        case 19: density=190
+        case 75,150,190: density=saved
+        default: density=150
+        }
         if defaults.object(forKey:"fullScreenSnow") != nil { immersive=defaults.bool(forKey:"fullScreenSnow") }
         videoScene=defaults.bool(forKey:"videoScene")
         warmLights=defaults.bool(forKey:"warmLights")
-        if smoke { snow=true; immersive=true; videoScene=false }
-        if launchScene { videoScene=true; snow=true; immersive=true; density=15 }
+        if smoke { snow=true; immersive=true; videoScene=false; density=150 }
+        if launchScene { videoScene=true; snow=true; immersive=true; density=150 }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.toolTip = "Annan 雪夜桌面"
         status.button?.setAccessibilityLabel("Annan 雪夜桌面")
@@ -127,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(item(snow ? "暂停飘雪" : "恢复飘雪",#selector(toggleSnow)))
         m.addItem(item("切换雪量",#selector(changeDensity)))
         m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
-        m.addItem(item("视频场景：蓝夜木屋",#selector(toggleVideoScene),state:videoScene))
+        m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
         return m
     }
 
@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let copy=NSStackView(views:[title,subtitle]); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing=3
             let hero=NSStackView(views:[icon,copy]); hero.spacing=10; hero.alignment = .centerY
 
-            let scene=NSButton(checkboxWithTitle:"视频场景：蓝夜木屋 · 窗沿雪人",target:self,action:#selector(toggleVideoScene))
+            let scene=NSButton(checkboxWithTitle:"窗沿积雪与雪人",target:self,action:#selector(toggleVideoScene))
             let toggle=NSButton(checkboxWithTitle:"开启飘雪",target:self,action:#selector(toggleSnow))
             let amounts=NSSegmentedControl(labels:["小雪","中雪","大雪"],trackingMode:.selectOne,target:self,action:#selector(pickDensity(_:)))
             amounts.setAccessibilityLabel("雪量")
@@ -188,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func pickDensity(_ sender: NSSegmentedControl) {
-        let values=[6,10,15]
+        let values=[75,150,190]
         guard values.indices.contains(sender.selectedSegment) else { return }
         density=values[sender.selectedSegment]
         apply()
@@ -216,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func syncPanel() {
         sceneButton?.state=videoScene ? .on : .off
         snowButton?.state=snow ? .on : .off
-        let index=density == 6 ? 0 : (density == 10 ? 1 : 2)
+        let index=density == 75 ? 0 : (density == 150 ? 1 : 2)
         snowAmount?.selectedSegment=index
         snowAmount?.isEnabled=snow
         snowScope?.selectedSegment=immersive ? 1 : 0
@@ -224,38 +224,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         musicButton?.state=player?.isPlaying == true ? .on : .off
     }
 
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges(); removeFields(); removeBackdrops() }
+    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges(); removeFields() }
 
     private func removeEdges() {
         for w in edges { w.orderOut(nil) }
         edges.removeAll()
         currentSegments.removeAll()
-    }
-
-    private func removeBackdrops() {
-        for w in backdrops { w.orderOut(nil) }
-        backdrops.removeAll()
-        backdropFrames.removeAll()
-    }
-
-    private func updateBackdrops() {
-        let positions=videoScene && !pausedForSession ? NSScreen.screens.map(\.frame) : []
-        guard positions != backdropFrames else { return }
-        removeBackdrops()
-        guard !positions.isEmpty, let url=Bundle.main.url(forResource:"Cabin",withExtension:"jpg"),
-              let art=NSImage(contentsOf:url),art.isValid else { return }
-        backdropFrames=positions
-        for rect in positions {
-            let w=TopEdgeWindow(contentRect:rect,styleMask:.borderless,backing:.buffered,defer:false)
-            w.isReleasedWhenClosed=false;w.hidesOnDeactivate=false
-            w.isOpaque=true;w.hasShadow=false;w.ignoresMouseEvents=true
-            w.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.desktopIconWindow))-1)
-            w.collectionBehavior=[.canJoinAllSpaces,.ignoresCycle,.stationary]
-            w.contentView=CabinBackdropView(frame:CGRect(origin:.zero,size:rect.size),image:art)
-            w.setFrame(rect,display:true)
-            w.orderFrontRegardless()
-            backdrops.append(w)
-        }
     }
 
     private func removeFields() {
@@ -298,11 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func layoutChanged(_ n: Notification) { updateLayout() }
-    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields(); removeBackdrops() }
+    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields() }
     @objc private func sessionActivated(_ n: Notification) { pausedForSession=false; updateLayout() }
 
     private func updateLayout() {
-        updateBackdrops()
         updateSnowFields()
         for w in fields { (w.contentView as? SnowfallView)?.setFrost(videoScene) }
         let next = (snow && !pausedForSession) ? NSScreen.screens.flatMap(TopEdge.segments(on:)) : []
@@ -349,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, temporary scene art, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -401,17 +374,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         scope.selectedSegment=1
         pickScope(scope)
         guard !fields.isEmpty else { finish("full scope did not restore the field") }
-        selector.selectedSegment=2
-        pickDensity(selector)
-        guard density == 15 else { finish("panel snow density not applied") }
+        guard let live=fields.first?.contentView as? SnowfallView else { finish("snowfall view missing") }
+        func amount(_ index: Int) -> Int {
+            selector.selectedSegment=index
+            pickDensity(selector)
+            live.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density)
+            return live.snapshot().count
+        }
+        let small=amount(0), medium=amount(1), large=amount(2)
+        guard abs(small*2-medium)<=1, abs(Double(large)-Double(medium)*19/15)<2,
+              density==190 else { finish("snow density ratios incorrect") }
+        _ = amount(1)
+        guard density==150 else { finish("default snow density incorrect") }
         switcher.performClick(nil)
         guard !snow, timer == nil, edges.isEmpty, fields.isEmpty else { finish("panel toggle failed") }
         switcher.performClick(nil)
         guard snow, !edges.isEmpty, !fields.isEmpty else { finish("panel resume failed") }
         toggleVideoScene()
-        guard let frostField=fields.first, let frostView=frostField.contentView as? SnowfallView, let frost=frostView.frost,
-              !backdrops.isEmpty, backdrops.allSatisfy({ $0.isVisible && $0.ignoresMouseEvents && $0.level.rawValue < Int(CGWindowLevelForKey(.desktopIconWindow)) })
-        else { finish("video scene art or window decor not available") }
+        guard let frostField=fields.first, let frostView=frostField.contentView as? SnowfallView, let frost=frostView.frost
+        else { finish("window decoration not available") }
+        guard !NSApp.windows.contains(where: { $0.isVisible && $0.level.rawValue < 0 })
+        else { finish("unexpected wallpaper overlay") }
         guard let screen=NSScreen.screens.first else { finish("test screen missing") }
         let fixture=NSWindow(contentRect:CGRect(x:screen.frame.midX-190,y:screen.frame.midY-130,width:380,height:195),
                              styleMask:[.titled,.closable],backing:.buffered,defer:false)
@@ -444,17 +427,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                    abs(frost.snowmanPosition().x-(updated.minX+updated.width*0.64))<2 {
                     fixture.orderOut(nil); self.panel?.orderOut(nil)
                     self.toggleVideoScene()
-                    guard self.backdrops.isEmpty, frostView.frost==nil else { finish("exiting video scene did not clear transient art") }
+                    guard frostView.frost==nil else { finish("exiting scene did not clear window effects") }
                     finish()
                 }
                 if n<6 { DispatchQueue.main.asyncAfter(deadline:.now()+0.19) { verifyMoved(n+1) }; return }
                 finish("snowman did not track the moved window: original=\(ledge), moved=\(String(describing:frost.tracked(id))), previousX=\(previousX), currentX=\(frost.snowmanPosition().x), fixture=\(fixture.frame)")
             }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.22) { verifyMoved(0) }
-        }
-        for name in artNames {
-            guard let url = Bundle.main.url(forResource:name,withExtension:"jpg"), NSImage(contentsOf:url)?.isValid == true
-            else { finish("missing art: " + name) }
         }
         guard let url = Bundle.main.url(forResource:"WinterLullaby",withExtension:"wav"),
               let audio = try? AVAudioPlayer(contentsOf:url), audio.duration > 1 else { finish("missing audio") }
@@ -487,21 +466,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             removeEdges()
             removeFields()
         }
-        updateBackdrops()
         let m=NSMenu()
         let title=NSMenuItem(title:"Annan 雪夜桌面",action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
         m.addItem(item("打开控制面板",#selector(showControls)))
-        m.addItem(item("窗沿暖色彩灯（视频场景）",#selector(toggleLights),state:warmLights))
-        m.addItem(item("视频场景：蓝夜木屋",#selector(toggleVideoScene),state:videoScene))
+        m.addItem(item("窗沿暖色彩灯",#selector(toggleLights),state:warmLights))
+        m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
         m.addItem(item("开启飘雪",#selector(toggleSnow),state:snow))
         m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
-        m.addItem(item("切换雪量：\(density == 6 ? "小雪" : density == 10 ? "中雪" : "大雪")",#selector(changeDensity)))
+        m.addItem(item("切换雪量：\(density == 75 ? "小雪" : density == 150 ? "中雪" : "大雪")",#selector(changeDensity)))
         m.addItem(.separator())
-        for (i,name) in artLabels.enumerated() {
-            let w=item("设为桌面壁纸：\(name)",#selector(setWallpaper(_:)));w.tag=i;m.addItem(w)
-        }
-        m.addItem(item("恢复应用更改前的壁纸",#selector(restoreWallpaper)))
         m.addItem(item("打开圣诞日历",#selector(openCalendar)))
         m.addItem(item("播放原创《冬夜小调》",#selector(toggleMusic),state:player?.isPlaying == true))
         m.addItem(.separator())
@@ -510,7 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncPanel()
     }
     @objc private func toggleSnow(){snow.toggle();apply()}
-    @objc private func changeDensity(){density = density == 6 ? 10 : (density == 10 ? 15 : 6);apply()}
+    @objc private func changeDensity(){density = density == 75 ? 150 : (density == 150 ? 190 : 75);apply()}
     @objc private func toggleMusic(){
         if player?.isPlaying == true { player?.stop();apply();return }
         guard let url=Bundle.main.url(forResource:"WinterLullaby",withExtension:"wav") else {return}
@@ -527,53 +501,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps:true)
         let a=NSAlert();a.messageText=title;a.informativeText=body;a.runModal()
     }
-    private func screenID(_ s:NSScreen) -> String? {
-        let desc = NSDeviceDescriptionKey("NSScreenNumber")
-        return (s.deviceDescription[desc] as? NSNumber)?.stringValue
-    }
-    @objc private func setWallpaper(_ sender:NSMenuItem) {
-        guard artNames.indices.contains(sender.tag),
-              let bundled=Bundle.main.url(forResource:artNames[sender.tag],withExtension:"jpg") else {
-            message("找不到壁纸","请确认从完整的 .app 启动。");return
-        }
-        let fm=FileManager.default
-        guard let support=fm.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else {return}
-        let folder=support.appendingPathComponent("AnnanWinterDesk/Wallpapers",isDirectory:true)
-        let copy=folder.appendingPathComponent(bundled.lastPathComponent)
-        do {
-            try fm.createDirectory(at:folder,withIntermediateDirectories:true)
-            if !fm.fileExists(atPath:copy.path) {try fm.copyItem(at:bundled,to:copy)}
-        } catch {message("壁纸未设置","无法保存壁纸副本。");return}
-        var book=defaults.dictionary(forKey:wallpaperStore) as? [String:[String:String]] ?? [:]
-        var changed=0
-        let space=NSWorkspace.shared
-        for s in NSScreen.screens {
-            guard let id=screenID(s),let prior=space.desktopImageURL(for:s) else {continue}
-            let earlier = book[id]?["applied"] == prior.absoluteString ? book[id]?["original"] : prior.absoluteString
-            guard let original=earlier else {continue}
-            do {
-                try space.setDesktopImageURL(copy,for:s,options:[.imageScaling:NSImageScaling.scaleProportionallyUpOrDown.rawValue,.allowClipping:true])
-                book[id]=["original":original,"applied":copy.absoluteString]
-                changed += 1
-            } catch { continue }
-        }
-        defaults.set(book,forKey:wallpaperStore)
-        if changed != NSScreen.screens.count {message("部分显示器未设置","已设置 \(changed) 台；未替换无法读取原壁纸的显示器。")}
-    }
-    @objc private func restoreWallpaper() {
-        let workspace=NSWorkspace.shared
-        var book=defaults.dictionary(forKey:wallpaperStore) as? [String:[String:String]] ?? [:]
-        var changed=0
-        for s in NSScreen.screens {
-            guard let id=screenID(s),let before=book[id],let original=before["original"],let source=URL(string:original),
-                  workspace.desktopImageURL(for:s)?.absoluteString == before["applied"] else {continue}
-            do {try workspace.setDesktopImageURL(source,for:s,options:[:]);changed += 1;book.removeValue(forKey:id)}
-            catch {continue}
-        }
-        defaults.set(book,forKey:wallpaperStore)
-        message("恢复壁纸",changed == 0 ? "没有可安全恢复的壁纸。该操作不会覆盖你后来手动改的背景。" : "已恢复 \(changed) 台显示器的原图片。动态或空间设置可能需要在系统设置中重新选择。")
-    }
-
     @objc private func openCalendar() {
         NSApp.activate(ignoringOtherApps:true)
         let today=Season.today()
