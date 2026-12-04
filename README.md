@@ -1,4 +1,4 @@
-# Annan 雪夜桌面 / Annan WinterDesk 0.8.4
+# nanoerDong 0.8.5
 
 原生 Swift + AppKit 实时飘雪。全屏模式下，远处细雪、近处饱满雪粒和旋转冰晶从上向下飘落。顶部状态栏留空，不挡时钟、刘海、电量等，也不拦截点击。随时可以切回仅顶部外沿。
 
@@ -37,7 +37,7 @@
 
 ## 构建 Mac 应用
 
-使用装有 Xcode Command Line Tools 的 macOS 13+（Apple Silicon 或 Intel）。在 Finder 双击「构建Mac应用.command」，或在本项目目录运行 `./build-mac.sh`。编译结果是 `dist/AnnanWinterDesk.app`，双击即可启动，功能从右上角雪花菜单进入。构建脚本不覆盖已有 .app、不安装系统软件、不打开终端之外的网络连接，也不关闭 Gatekeeper。
+使用装有 Xcode Command Line Tools 的 macOS 13+（Apple Silicon 或 Intel）。在 Finder 双击「构建Mac应用.command」，或在本项目目录运行 `./build-mac.sh`。编译结果是 `dist/nanoerDong.app`，双击即可启动，功能从右上角雪花菜单进入。构建脚本不覆盖已有 .app、不安装系统软件、不打开终端之外的网络连接，也不关闭 Gatekeeper。
 
 脚本做的是本机临时签名，不是开发者签名和苹果公证。若要公开发布给他人直接安装，建议在真正的 Mac 上完成实测，然后以发布者的 Developer ID 签名、公证再上架。不要要求下载者关闭系统安全保护。仓库包含 macOS GitHub Actions 构建与下载产物流程。发行版如标注“未公证”，表示其他 Mac 的系统安全检查可能拒绝首次启动。也可以在自己的 Mac 上免费从源码构建，无须关闭系统安全保护。
 
@@ -67,5 +67,5 @@
 本包的浏览器逻辑可用 `node --test Tests/core.test.cjs` 验证。预览用 `python3 Preview/build.py` 从仓库内 JPEG 重新生成。
 
 在已登录 macOS 图形桌面的环境，可运行
-`dist/AnnanWinterDesk.app/Contents/MacOS/AnnanWinterDesk --desktop-smoke-test`。
+`dist/nanoerDong.app/Contents/MacOS/nanoerDong --desktop-smoke-test`。
 此测试验证全屏粒子覆盖不同高度并向下移动，测试顶部模式切换、暂停恢复、Dock 和媒体资源。不修改系统壁纸和首选项。

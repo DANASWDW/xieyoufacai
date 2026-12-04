@@ -115,9 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if smoke { snow=true; immersive=true; videoScene=false; density=150; dockWinter=true; sweepTool=0; selectedWind=0 }
         if launchScene { videoScene=true; snow=true; immersive=true; density=150 }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.toolTip = "Annan 雪夜桌面"
-        status.button?.setAccessibilityLabel("Annan 雪夜桌面")
-        status.button?.image = NSImage(systemSymbolName:"snowflake",accessibilityDescription:"Annan 雪夜桌面")
+        status.button?.toolTip = "nanoerDong"
+        status.button?.setAccessibilityLabel("nanoerDong")
+        status.button?.image = NSImage(systemSymbolName:"snowflake",accessibilityDescription:"nanoerDong")
         NotificationCenter.default.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
@@ -154,13 +154,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w=NSWindow(contentRect:CGRect(x:0,y:0,width:440,height:530),
                            styleMask:[.titled,.closable,.miniaturizable],
                            backing:.buffered,defer:false)
-            w.title="Annan 雪夜桌面"
+            w.title="nanoerDong"
             w.isReleasedWhenClosed=false
             let icon=NSImageView(image:NSApp.applicationIconImage)
             icon.imageScaling = .scaleProportionallyUpOrDown
             icon.widthAnchor.constraint(equalToConstant:76).isActive=true
             icon.heightAnchor.constraint(equalToConstant:76).isActive=true
-            let title=NSTextField(labelWithString:"雪夜桌面")
+            let title=NSTextField(labelWithString:"nanoerDong")
             title.font = .systemFont(ofSize:26,weight:.semibold)
             let subtitle=NSTextField(labelWithString:"从屏幕顶端落下的冬雪。")
             subtitle.textColor = .secondaryLabelColor
@@ -519,7 +519,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard timer == nil, edges.isEmpty, status.button?.image != nil else { finish("pause did not clear edge") }
         toggleSnow()
         guard timer?.isValid == true, !edges.isEmpty else { finish("resume did not restore edge") }
-        guard NSApp.activationPolicy() == .regular,
+        guard Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String == "nanoerDong",
+              Bundle.main.object(forInfoDictionaryKey:"CFBundleName") as? String == "nanoerDong",
+              Bundle.main.bundleIdentifier == "org.annan.winterdesk",
+              NSApp.activationPolicy() == .regular,
               let url=Bundle.main.url(forResource:"WinterDesk",withExtension:"icns"),
               NSImage(contentsOf:url)?.isValid == true,
               applicationDockMenu(NSApp)?.items.count == 6 else { finish("missing Dock integration") }
@@ -648,7 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             removeFields()
         }
         let m=NSMenu()
-        let title=NSMenuItem(title:"Annan 雪夜桌面",action:nil,keyEquivalent:"")
+        let title=NSMenuItem(title:"nanoerDong",action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
         m.addItem(item("打开控制面板",#selector(showControls)))
         m.addItem(item("窗沿灯：\(["关闭","彩色闪灯","暖白闪灯"][lightsMode])",#selector(toggleLights)))

@@ -6,15 +6,15 @@ xcrun --find swiftc >/dev/null || { echo "请使用装有 Xcode 命令行工具�
 ARCH="$(uname -m)"
 [[ "$ARCH" == arm64 || "$ARCH" == x86_64 ]] || exit 2
 mkdir -p dist
-OUT="dist/AnnanWinterDesk.app"
+OUT="dist/nanoerDong.app"
 if [[ -e "$OUT" ]]; then
   echo "为避免覆盖现有应用，请先移走 $OUT"; exit 2
 fi
 STAGE="$(mktemp -d "$PWD/dist/.stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
-APP="$STAGE/AnnanWinterDesk.app"
+APP="$STAGE/nanoerDong.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" App/main.swift App/Season.swift App/Snowfall.swift App/WinterScene.swift App/DockWinter.swift App/SnowProfile.swift -o "$APP/Contents/MacOS/AnnanWinterDesk"
+xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" App/main.swift App/Season.swift App/Snowfall.swift App/WinterScene.swift App/DockWinter.swift App/SnowProfile.swift -o "$APP/Contents/MacOS/nanoerDong"
 cp Art/WinterLullaby.wav "$APP/Contents/Resources/"
 xcrun swift Art/MakeAppIcon.swift "$STAGE/WinterDesk.iconset"
 iconutil -c icns "$STAGE/WinterDesk.iconset" -o "$APP/Contents/Resources/WinterDesk.icns"
@@ -22,13 +22,13 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>AnnanWinterDesk</string>
-<key>CFBundleDisplayName</key><string>Annan 雪夜桌面</string>
+<key>CFBundleName</key><string>nanoerDong</string>
+<key>CFBundleDisplayName</key><string>nanoerDong</string>
 <key>CFBundleIdentifier</key><string>org.annan.winterdesk</string>
-<key>CFBundleExecutable</key><string>AnnanWinterDesk</string>
+<key>CFBundleExecutable</key><string>nanoerDong</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.4</string>
-<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>0.8.5</string>
+<key>CFBundleVersion</key><string>15</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>CFBundleIconFile</key><string>WinterDesk.icns</string>
 <key>NSHighResolutionCapable</key><true/>

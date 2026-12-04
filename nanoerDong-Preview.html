@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Annan 雪夜桌面 · 交互预览</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>nanoerDong · 交互预览</title>
 <style>
 :root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#0b1423;color:#f2f7ff;--muted:#bbcde1;--ice:#a5e7f8}
 *{box-sizing:border-box} body{margin:0} main{max-width:1110px;padding:42px 22px 32px;margin:auto} .eyebrow{font:700 11px/1.4 system-ui;letter-spacing:.22em;color:#a5e7f8} h1{font-size:clamp(2.5rem,7vw,5.2rem);margin:9px 0 0;letter-spacing:-.054em;line-height:1.03} h2{font-size:1.1rem;margin:0 0 12px} p{line-height:1.6;color:var(--muted)} .lede{margin:12px 0 24px}.stage{height:clamp(395px,65vw,610px);position:relative;isolation:isolate;overflow:hidden;touch-action:pan-y;border:1px solid #3c5573;border-radius:23px;background:#203956 center/cover no-repeat;box-shadow:0 24px 70px #050a156c;transition:background-image .25s} canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
@@ -13,7 +13,7 @@ button,select{background:#17293d;border:1px solid #567292;color:#eff7ff;border-r
 <section class="controls" aria-label="预览控制"><label>背景 <select id="theme"><option value="Cabin">蓝夜木屋</option><option value="Aurora">极光森林</option><option value="Twilight">暮色灯火</option></select></label><button id="snow" aria-pressed="true">飘雪</button><button id="lights" aria-pressed="true">彩灯</button><button id="border" aria-pressed="false">环绕彩灯</button><button id="man" aria-pressed="true">雪人</button><button id="clear">清除积雪</button></section>
 <div class="meta"><span id="note" role="status">当前：蓝夜木屋</span><span>浏览器预览只在本页生效，不覆盖真实窗口。</span></div>
 <section class="cal"><h2>圣诞日历</h2><p id="calhint"></p><div class="doors" id="doors"></div><p id="gift" aria-live="polite"></p></section>
-<p class="fine">离线运行 · 无账号、广告或追踪 · Annan 雪夜桌面</p></main>
+<p class="fine">离线运行 · 无账号、广告或追踪 · nanoerDong</p></main>
 <script>
 "use strict";
 function season(y,m,d){
