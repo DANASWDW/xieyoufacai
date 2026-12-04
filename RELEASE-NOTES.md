@@ -1,5 +1,6 @@
-# Annan 雪夜桌面 v0.1.0
-原生菜单栏版：窗口积雪、飘雪、彩灯、雪人、圣诞树、倒数、三张原创壁纸及原创音乐。
-此 ZIP 内含 Apple Silicon 版，最低目标 macOS 13。实测平台：Apple Silicon / macOS 27.0.1。
-ZIP 未经 Apple 公证。若系统阻止下载版启动，请保留系统安全保护，按 README 在本机从源码构建。
-MIT 开源，版权署名 Annan。
+# Annan 雪夜桌面 v0.2.0
+- 飘雪改为原生 macOS 菜单栏动画，固定在本应用已有位置，移除桌面覆盖层和窗口追踪。
+- 保留三档雪量、壁纸、圣诞日历及原创音乐。
+- Apple Silicon 版最低目标 macOS 13；在 Apple Silicon / macOS 27.0.1 实测状态项、动态帧和启停。
+- 未经 Apple 公证。如系统阻止下载版启动，可从源码本机构建，不关闭系统安全功能。
+- MIT 开源，版权署名 Annan。
