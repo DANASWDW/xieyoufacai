@@ -20,13 +20,14 @@ enum DockWinterLayout {
                 $0.height<f.height*0.24 && $0.minY<f.minY+35 }).max(by:{ $0.width<$1.width }) {
                 let w=min(f.width-20,max(510,min(790,dock.width)))
                 let x=max(f.minX+10,min(f.maxX-10-w,dock.midX-w/2))
-                return CGRect(x:x.rounded(),y:ceil(max(screen.visibleFrame.minY,dock.maxY))+3,width:floor(w),height:112)
+                return CGRect(x:x.rounded(),y:ceil(max(screen.visibleFrame.minY,dock.maxY)),width:floor(w),height:112)
             }
         }
         let target=NSScreen.screens.max(by:{ ($0.visibleFrame.minY-$0.frame.minY)<($1.visibleFrame.minY-$1.frame.minY) }) ?? primary
         let f=target.frame
         let width=min(690,f.width-24)
-        return CGRect(x:floor(f.midX-width/2),y:ceil(max(target.visibleFrame.minY,f.minY+49))+3,width:floor(width),height:112)
+        let bottom=target.visibleFrame.minY-f.minY>12 ? target.visibleFrame.minY : f.minY+49
+        return CGRect(x:floor(f.midX-width/2),y:ceil(bottom),width:floor(width),height:112)
     }
 }
 
@@ -44,6 +45,22 @@ struct DockWinterModel {
     private(set) var clock: CGFloat=0
     private(set) var thrown: CGFloat=0
     var maxSnow: CGFloat { banks.max() ?? 0 }
+    var sleighProgress: CGFloat? {
+        guard pass == .gathering else { return nil }
+        let moment=stage.truncatingRemainder(dividingBy:11.6)
+        guard moment>=0.6 && moment<10.15 else { return nil }
+        return (moment-0.6)/9.55
+    }
+    var truckInLane: Bool { pass == .plowing }
+    func surface(at fraction: CGFloat) -> CGFloat {
+        guard (0...1).contains(fraction) else { return 0 }
+        return banks[min(banks.count-1,Int(fraction*CGFloat(banks.count)))]
+    }
+    mutating func deposit(fraction:CGFloat,amount:CGFloat) {
+        guard pass == .gathering,(0...1).contains(fraction) else { return }
+        let idx=min(banks.count-1,Int(fraction*CGFloat(banks.count)))
+        SnowProfile.deposit(amount,into:&banks,bin:idx)
+    }
 
     @discardableResult
     mutating func sweep(fraction: CGFloat,direction: CGFloat,shovel: Bool) -> CGFloat {
@@ -60,16 +77,16 @@ struct DockWinterModel {
         return removed
     }
 
-    mutating func step(_ dt: CGFloat, snowfall: CGFloat=1) {
+    mutating func step(_ dt: CGFloat, snowfall: CGFloat=1, naturalDrift:CGFloat=1) {
         clock+=dt
         stage+=dt
         switch pass {
         case .gathering:
             for i in banks.indices {
                 let drift=max(0,sin(CGFloat(i)*0.26+clock*0.19))
-                banks[i]+=dt*snowfall*(0.39+drift*0.86)
+                banks[i]=min(12,banks[i]+dt*snowfall*naturalDrift*(0.39+drift*0.86))
             }
-            if maxSnow > Self.threshold {
+            if maxSnow > Self.threshold && sleighProgress==nil {
                 stage=0
                 truck=leftToRight ? 0 : 1
                 cargo=0
@@ -107,20 +124,52 @@ final class DockWinterView: NSView {
     static let dogCount=3
     private(set) var model=DockWinterModel()
     private var last: Double?
+    private struct FallingGrain {
+        var x:CGFloat
+        var y:CGFloat
+        var speed:CGFloat
+        var radius:CGFloat
+        var drift:CGFloat
+    }
+    private let ground:CGFloat=3
+    private let inset:CGFloat=54
+    private var falling: [FallingGrain] = []
     private var sweepFlash: (x:CGFloat,born:CGFloat,direction:CGFloat)?
     override var isOpaque: Bool { false }
 
     func advance(at time: Double, density: Int) {
         let dt=CGFloat(max(0,min(0.075,last.map{time-$0} ?? 0)))
+        let first=last==nil
         last=time
-        model.step(dt,snowfall:CGFloat(density)/150)
+        model.step(dt,snowfall:CGFloat(density)/150,naturalDrift:0.35)
+        let span=bounds.width-inset*2
+        if span>180 {
+            let n=max(16,min(65,Int(CGFloat(density)*0.26)))
+            func grain(atTop:Bool) -> FallingGrain {
+                FallingGrain(x:.random(in:0...span),y:atTop ? .random(in:65...110) : .random(in:9...108),
+                             speed:.random(in:25...74),radius:.random(in:0.68...1.65),drift:.random(in:-11...11))
+            }
+            while falling.count<n { falling.append(grain(atTop:!first)) }
+            if falling.count>n { falling.removeLast(falling.count-n) }
+            for i in falling.indices {
+                var f=falling[i]
+                f.x+=f.drift*dt
+                f.y-=f.speed*dt
+                let u=f.x/span
+                if f.x<0 || f.x>span || f.y<ground+model.surface(at:u) {
+                    if (0...1).contains(u) { model.deposit(fraction:u,amount:0.55+f.radius*0.33) }
+                    f=grain(atTop:true)
+                }
+                falling[i]=f
+            }
+        }
         needsDisplay=true
     }
 
     func sweep(from: CGPoint,to: CGPoint,shovel: Bool) {
         let dx=to.x-from.x
         guard abs(dx)>2,min(from.y,to.y)<30,max(from.y,to.y)>1,bounds.width>100 else { return }
-        let removed=model.sweep(fraction:(to.x-29)/(bounds.width-58),direction:dx,shovel:shovel)
+        let removed=model.sweep(fraction:(to.x-inset)/(bounds.width-2*inset),direction:dx,shovel:shovel)
         if removed>0.3 { sweepFlash=(to.x,model.clock,dx>=0 ? 1 : -1) }
     }
 
@@ -261,30 +310,41 @@ final class DockWinterView: NSView {
         super.draw(dirtyRect)
         let w=bounds.width
         guard w>200 else { return }
-        let left:CGFloat=29
-        let right=w-29
+        let left=inset
+        let right=w-inset
         let span=right-left
-        let base:CGFloat=7
+        let base=ground
         let t=model.clock
-
-        let bank=NSBezierPath()
-        bank.move(to:CGPoint(x:left-10,y:base-2))
-        for (i,d) in model.banks.enumerated() {
-            let f=CGFloat(i)/CGFloat(model.banks.count-1)
-            bank.line(to:CGPoint(x:left+span*f,y:base+d+sin(f*29)*0.9))
-        }
-        bank.line(to:CGPoint(x:right+10,y:base-2));bank.close()
-        snow.withAlphaComponent(0.98).setFill();bank.fill()
-        line([CGPoint(x:left-10,y:base-2),CGPoint(x:right+10,y:base-2)],frost.withAlphaComponent(0.70),1.2)
+        guard let g=NSGraphicsContext.current?.cgContext else { return }
+        let ledge=CGRect(x:left,y:base,width:span,height:1)
+        g.setFillColor(ink.withAlphaComponent(0.26).cgColor)
+        g.addPath(SnowProfile.shape(model.banks,at:ledge,lift:-1.75));g.fillPath()
+        g.setFillColor(snow.cgColor)
+        g.addPath(SnowProfile.shape(model.banks,at:ledge));g.fillPath()
+        g.setStrokeColor(NSColor.white.withAlphaComponent(0.80).cgColor)
+        g.setLineWidth(1.1);g.addPath(SnowProfile.shape(model.banks,at:ledge,lift:0.1));g.strokePath()
 
         for i in 0..<Self.houseCount {
             let x=left+span*[0.15,0.34,0.61,0.81][i]
             pose(x,base,0.82,0.82) { cottage(i) }
         }
-        if model.formed[0] { pose(left+5,base) { snowman(0.82) } }
-        if model.formed[1] { pose(right-7,base) { snowman(0.82) } }
+        if model.formed[0] { pose(15,base) { snowman(0.82) } }
+        if model.formed[1] { pose(w-15,base) { snowman(0.82) } }
 
-        if model.pass == .plowing {
+        // The road is shared by two vehicles; only one can be in it at a time.
+        if let progress=model.sleighProgress {
+            let heading=sin(progress*2*CGFloat.pi)
+            let forward=heading>=0
+            let wave=0.5-0.5*cos(progress*2*CGFloat.pi)
+            let scale:CGFloat=0.22+0.78*min(1,abs(heading)*7)
+            let opacity=min(1,min(progress*15,(1-progress)*15))
+            let clearance:CGFloat=154
+            let center=left+clearance*0.5+(span-clearance)*wave
+            g.saveGState();g.setAlpha(opacity)
+            pose(center+(forward ? -52:52)*scale,base+2,(forward ? 0.86 : -0.86)*scale,0.86) { santa() }
+            g.restoreGState()
+        }
+        if model.truckInLane {
             let direction:CGFloat=model.leftToRight ? 1 : -1
             let x=left+model.truck*span
             let load=min(1,model.cargo/115)
@@ -300,7 +360,7 @@ final class DockWinterView: NSView {
             }
         } else if model.pass == .forming {
             let progress=min(1,model.stage/1.65)
-            let x=model.leftToRight ? right-7 : left+5
+            let x=model.leftToRight ? w-15 : 15
             for i in 0..<22 {
                 let angle=CGFloat(i)*2.39+t*5.3
                 let spread=(1-progress)*(11+CGFloat(i%6)*5)
@@ -311,12 +371,8 @@ final class DockWinterView: NSView {
             if progress>0.48 { pose(x,base) { snowman(max(0.1,0.82*(progress-0.48)/0.52)) } }
         }
 
-        for i in 0..<14 {
-            let f=(CGFloat(i)*0.6137).truncatingRemainder(dividingBy:1)
-            let x=left+span*f+sin(t*1.35+CGFloat(i))*4
-            let drop=(t*(11+CGFloat(i%6)*2)+CGFloat(i)*19).truncatingRemainder(dividingBy:65)
-            let r:CGFloat=i%3==0 ? 2.4 : 1.45
-            oval(x,base+66-drop,r,r,snow.withAlphaComponent(0.78))
+        for f in falling {
+            oval(left+f.x,f.y,f.radius*1.3,f.radius*1.3,snow.withAlphaComponent(0.77))
         }
         if let flash=sweepFlash, t-flash.born<0.38 {
             let e=(t-flash.born)/0.38
@@ -326,12 +382,5 @@ final class DockWinterView: NSView {
                      snow.withAlphaComponent(0.83*(1-e)))
             }
         }
-        let wave=0.5-0.5*cos(t*0.43)
-        let heading=sin(t*0.43)
-        let forward=heading>=0
-        let clearance:CGFloat=170
-        let center=left+clearance*0.5+(span-clearance)*wave
-        let scale:CGFloat=0.18+0.82*min(1,abs(heading)*4)
-        pose(center+(forward ? -52:52)*scale,63+sin(t*2.5)*3,(forward ? 0.86 : -0.86)*scale,0.86) { santa() }
     }
 }

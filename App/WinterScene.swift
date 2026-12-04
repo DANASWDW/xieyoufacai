@@ -168,21 +168,9 @@ final class FrostScene {
             for id in banks.keys {
                 guard let bank=banks[id] else { continue }
                 let r=bank.ledge.rect
-                func profile(lift: CGFloat) -> CGPath {
-                    let p=CGMutablePath()
-                    p.move(to:CGPoint(x:r.minX,y:r.minY-1+lift))
-                    for (i,d) in bank.depths.enumerated() {
-                        let x=r.minX+r.width*CGFloat(i)/CGFloat(bank.depths.count-1)
-                        let taper=min(1,CGFloat(min(i,bank.depths.count-1-i)+1)/4)
-                        p.addLine(to:CGPoint(x:x,y:r.minY+d*taper+lift))
-                    }
-                    p.addLine(to:CGPoint(x:r.maxX,y:r.minY-1+lift))
-                    p.closeSubpath()
-                    return p
-                }
-                bank.shade.path=profile(lift:-1.75)
-                bank.snow.path=profile(lift:0)
-                bank.shine.path=profile(lift:0.1)
+                bank.shade.path=SnowProfile.shape(bank.depths,at:r,lift:-1.75)
+                bank.snow.path=SnowProfile.shape(bank.depths,at:r)
+                bank.shine.path=SnowProfile.shape(bank.depths,at:r,lift:0.1)
                 let icicles=CGMutablePath()
                 for (idx,depth) in bank.depths.enumerated() where depth>4 && idx%4==1 {
                     let x=r.minX+r.width*CGFloat(idx)/CGFloat(bank.depths.count-1)
@@ -337,10 +325,7 @@ final class FrostScene {
         for l in ledges where x>l.rect.minX && x<l.rect.maxX && from>=l.rect.minY && to<l.rect.minY {
             guard var bank=banks[l.id] else { continue }
             let idx=min(bank.depths.count-1,Int((x-l.rect.minX)/l.rect.width*CGFloat(bank.depths.count)))
-            bank.depths[idx]=min(12,bank.depths[idx]+0.66)
-            for neighbor in [idx-1,idx+1] where bank.depths.indices.contains(neighbor) {
-                bank.depths[neighbor]=min(12,bank.depths[neighbor]+0.27)
-            }
+            SnowProfile.deposit(0.66,into:&bank.depths,bin:idx)
             banks[l.id]=bank
             return l.rect.minY
         }

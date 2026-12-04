@@ -411,14 +411,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, Dock threshold, bidirectional plowing and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, Dock threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
         guard let dock=dockStage, dock.isVisible, dock.ignoresMouseEvents,
               let dockView=dock.contentView as? DockWinterView,
               dock.frame.height==112,
-              NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY>$0.visibleFrame.minY }),
+              NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY >= $0.visibleFrame.minY }),
               DockWinterView.houseCount==4,DockWinterView.dogCount==3
         else { finish("Dock winter overlay outside its safe lane") }
         var model=DockWinterModel()
@@ -426,10 +426,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.step(0.02)
             guard model.pass == .gathering else { finish("plow triggered below one-third height") }
         }
-        var triggered=false, formationSeen=false
+        var seeded=DockWinterModel()
+        seeded.step(1.1)
+        guard seeded.sleighProgress != nil else { finish("sleigh did not enter road") }
+        for _ in 0..<22 { seeded.deposit(fraction:0.5,amount:0.66) }
+        seeded.step(0.08)
+        guard seeded.maxSnow>DockWinterModel.threshold, seeded.sleighProgress != nil,
+              !seeded.truckInLane else { finish("plow did not give way to the sleigh") }
+        var triggered=false, formationSeen=false, outbound=false, inbound=false
         for _ in 0..<2400 {
             let previous=model.pass
             model.step(0.02)
+            if let sleigh=model.sleighProgress {
+                guard !model.truckInLane else { finish("two vehicles would share the same route") }
+                if sleigh<0.5 { outbound=true } else { inbound=true }
+            }
             if previous == .gathering && model.pass == .plowing {
                 guard model.maxSnow > DockWinterModel.truckHeight/3 else { finish("early plow") }
                 triggered=true
@@ -437,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if model.pass == .forming && model.thrown>0 { formationSeen=true }
             if model.formed.allSatisfy({$0}) { break }
         }
-        guard triggered, formationSeen, model.formed.allSatisfy({$0}) else { finish("snow was not pushed and formed on both sides") }
+        guard triggered, formationSeen, outbound, inbound, model.formed.allSatisfy({$0}) else { finish("snow was not pushed and formed on both sides") }
         dockView.advance(at:0,density:150)
         guard let rep=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds) else { finish("Dock winter rendering missing") }
         dockView.cacheDisplay(in:dockView.bounds,to:rep)
