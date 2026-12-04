@@ -121,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        workspace.addObserver(self,selector:#selector(applicationWindowChanged(_:)),name:NSWorkspace.didLaunchApplicationNotification,object:nil)
+        workspace.addObserver(self,selector:#selector(applicationWindowChanged(_:)),name:NSWorkspace.didActivateApplicationNotification,object:nil)
         workspace.addObserver(self,selector:#selector(sessionInactivated(_:)),name:NSWorkspace.sessionDidResignActiveNotification,object:nil)
         workspace.addObserver(self,selector:#selector(sessionActivated(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
         apply()
@@ -298,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateSnowFields() {
-        let allowed=snow && immersive && !pausedForSession
+        let allowed=snow && (immersive || videoScene) && !pausedForSession
         let next=allowed ? NSScreen.screens.map(fieldRect(on:)).filter { $0.height > 40 } : []
         guard next != currentFields else { return }
         removeFields()
@@ -312,18 +314,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.hidesOnDeactivate=false
             w.ignoresMouseEvents=true
             // Below the Dock, menus, dialogs and the optional top-edge strip.
-            w.level = .floating
+            w.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.modalPanelWindow))+1)
             w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
             let view=SnowfallView(frame:CGRect(origin:.zero,size:rect.size))
             w.contentView=view
             w.setFrame(rect,display:true)
             w.orderFrontRegardless()
-            view.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density)
+            if immersive { view.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density) }
             fields.append(w)
         }
     }
 
     @objc private func layoutChanged(_ n: Notification) { updateLayout() }
+    @objc private func applicationWindowChanged(_ n: Notification) {
+        guard snow,videoScene,!pausedForSession else { return }
+        updateSnowFields()
+        let now=ProcessInfo.processInfo.systemUptime-startTime
+        for w in fields {
+            (w.contentView as? SnowfallView)?.frost?.update(at:now,frame:w.frame,force:true)
+        }
+    }
     @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields(); removeDockStage() }
     @objc private func sessionActivated(_ n: Notification) { pausedForSession=false; updateLayout() }
 
@@ -350,7 +360,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateLayout() {
         updateSnowFields()
-        for w in fields { (w.contentView as? SnowfallView)?.setFrost(videoScene) }
+        for w in fields {
+            guard let view=w.contentView as? SnowfallView else { continue }
+            view.setFrost(videoScene)
+            if !immersive { view.clearFallingParticles() }
+        }
         let next = (snow && !pausedForSession) ? NSScreen.screens.flatMap(TopEdge.segments(on:)) : []
         guard next != currentSegments else { return }
         removeEdges()
@@ -398,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snowfield.frost?.testWindow = (smoke || panel?.isKeyWindow == true) ? demoPanelID : nil
             snowfield.frost?.update(at:now,frame:w.frame)
             if let (from,to)=sweepPoints(for:w) { snowfield.frost?.sweep(from:from,to:to,shovel:sweepTool==2,at:now) }
-            snowfield.advance(at:now,density:density)
+            if immersive { snowfield.advance(at:now,density:density) }
         }
         for w in edges {
             guard let canvas=w.contentView as? TopEdgeSnowView else { continue }
@@ -411,10 +425,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, rounded full-width Dock snow, slower shared vehicle speed and deep-snow threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, rounded full-width Dock snow, slower shared vehicle speed and deep-snow threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, immediate snow on all eligible windows, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
+        let many=(0..<12).map { i in WindowLedges.Window(id:UInt32(500+i),rect:CGRect(x:i*66+4,y:70,width:60,height:44)) }
+        let ledges=WindowLedges.project(many,size:CGSize(width:900,height:600))
+        let maxed=WindowLedges.project([WindowLedges.Window(id:900,rect:CGRect(x:0,y:0,width:900,height:624))],
+                                      size:CGSize(width:900,height:600))
+        guard ledges.count==12, maxed.first?.rect.minY==594, WindowLedges.refreshInterval<0.10
+        else { finish("small, numerous or maximized windows are missing") }
         guard let dock=dockStage, dock.isVisible, dock.ignoresMouseEvents,
               let dockView=dock.contentView as? DockWinterView,
               dock.frame.height==112, DockWinterLayout.frame()==dock.frame,
@@ -566,7 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let os=list.first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }
                 finish("window geometry not detected: status=\(fixture.isVisible) layer=\(String(describing:os?[kCGWindowLayer as String])) bounds=\(String(describing:os?[kCGWindowBounds as String])) snowField=\(frostField.frame)")
             }
-            guard frost.hasSnowman else { finish("snowman not displayed") }
+            guard frost.hasSnowman, frost.bankDepth(on:id)>=2.7 else { finish("new window lacked instant snow") }
             let previousX=frost.snowmanPosition().x
             let oldDepth=frost.bankDepth(on:id)
             for _ in 0..<15 { _=frost.catchFlake(x:ledge.midX,from:ledge.minY+4,to:ledge.minY-2) }

@@ -68,6 +68,15 @@ final class SnowfallView: NSView {
         }
     }
 
+    func clearFallingParticles() {
+        guard !grains.isEmpty else { return }
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        for grain in grains { grain.layer.removeFromSuperlayer() }
+        grains.removeAll()
+        appliedDensity=0;previous=nil
+        CATransaction.commit()
+    }
+
     func advance(at time: Double, density: Int) {
         guard let root=layer, bounds.width > 20, bounds.height > 20 else { return }
         CATransaction.begin()

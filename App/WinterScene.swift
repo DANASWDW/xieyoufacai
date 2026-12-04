@@ -7,46 +7,64 @@ struct IceLedge {
 }
 
 enum WindowLedges {
+    static let refreshInterval = 0.095
+    struct Window {
+        let id: UInt32
+        let rect: CGRect
+    }
+
     static func visible(in frame: CGRect, testWindow: UInt32?) -> [IceLedge] {
         guard let primary=NSScreen.screens.first else { return [] }
         let records=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
         let own=Int(ProcessInfo.processInfo.processIdentifier)
+        let normal=Int(CGWindowLevelForKey(.normalWindow))
+        let accepted=Set([normal,Int(CGWindowLevelForKey(.floatingWindow)),
+                          Int(CGWindowLevelForKey(.modalPanelWindow)),Int(CGWindowLevelForKey(.utilityWindow))])
+        let candidates:[Window]=records.compactMap { w in
+            guard let level=w[kCGWindowLayer as String] as? Int,accepted.contains(level),
+                  let id=(w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  ((w[kCGWindowOwnerPID as String] as? Int) != own || level==normal || id==testWindow),
+                  (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0.04,
+                  let box=w[kCGWindowBounds as String] as? [String:Any],
+                  let q=CGRect(dictionaryRepresentation:box as CFDictionary)
+            else { return nil }
+            let rect=CGRect(x:q.minX-frame.minX,y:primary.frame.maxY-q.maxY-frame.minY,width:q.width,height:q.height)
+            return Window(id:id,rect:rect)
+        }
+        return project(candidates,size:frame.size,testWindow:testWindow)
+    }
+
+    static func project(_ ordered: [Window], size: CGSize, testWindow: UInt32? = nil) -> [IceLedge] {
+        let bounds=CGRect(origin:.zero,size:size)
         var cover: [CGRect] = []
         var result: [IceLedge] = []
-        for w in records {
-            guard (w[kCGWindowLayer as String] as? Int) == 0,
-                  let id=(w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  let box=w[kCGWindowBounds as String] as? [String:Any],
-                  let q=CGRect(dictionaryRepresentation:box as CFDictionary), q.width>=120, q.height>=85
-            else { continue }
-            let rect=CGRect(x:q.minX-frame.minX,y:primary.frame.maxY-q.maxY-frame.minY,width:q.width,height:q.height)
-            let ownWindow=(w[kCGWindowOwnerPID as String] as? Int) == own
-            let y=rect.maxY
-            defer { if rect.intersects(CGRect(origin:.zero,size:frame.size)) { cover.append(rect) } }
-            guard (!ownWindow || id==testWindow), y>8, y<frame.height-10 else { continue }
-            let left=max(3,rect.minX+6), right=min(frame.width-3,rect.maxX-6)
-            guard right-left>60 else { continue }
-            if id == testWindow {
-                result.insert(IceLedge(id:id,rect:CGRect(x:left,y:y,width:right-left,height:1)),at:0)
-                if result.count>8 { result.removeLast() }
-                continue
-            }
-            if result.count>=8 { if testWindow==nil { break }; continue }
+        for window in ordered {
+            let rect=window.rect
+            guard rect.intersects(bounds),rect.width>=45,rect.height>=36 else { continue }
+            // A maximized window can touch the menu bar. In that case draw its
+            // snow at the top edge inside the safe field, never over menu icons.
+            let y=min(rect.maxY,size.height-6)
+            defer { cover.append(rect) }
+            guard y>4,y>rect.minY+11 else { continue }
+            let left=max(1,rect.minX+4),right=min(size.width-1,rect.maxX-4)
+            guard right-left>18 else { continue }
             var parts=[left...right]
-            for front in cover where front.minY<=y+1 && front.maxY>y-1 {
-                parts=parts.flatMap { p in
-                    if p.upperBound<=front.minX || p.lowerBound>=front.maxX { return [p] }
-                    var rest: [ClosedRange<CGFloat>] = []
-                    if front.minX>p.lowerBound+25 { rest.append(p.lowerBound...front.minX) }
-                    if front.maxX<p.upperBound-25 { rest.append(front.maxX...p.upperBound) }
-                    return rest
+            if window.id != testWindow {
+                for front in cover where front.minY<=y+1 && front.maxY>y-1 {
+                    parts=parts.flatMap { p in
+                        if p.upperBound<=front.minX || p.lowerBound>=front.maxX { return [p] }
+                        var rest: [ClosedRange<CGFloat>] = []
+                        if front.minX>p.lowerBound+12 { rest.append(p.lowerBound...front.minX) }
+                        if front.maxX<p.upperBound-12 { rest.append(front.maxX...p.upperBound) }
+                        return rest
+                    }
                 }
             }
             if let longest=parts.max(by:{ ($0.upperBound-$0.lowerBound)<($1.upperBound-$1.lowerBound) }),
-               longest.upperBound-longest.lowerBound>52 {
-                result.append(IceLedge(id:id,rect:CGRect(x:longest.lowerBound,y:y,width:longest.upperBound-longest.lowerBound,height:1)))
+               longest.upperBound-longest.lowerBound>17 {
+                let ledge=IceLedge(id:window.id,rect:CGRect(x:longest.lowerBound,y:y,width:longest.upperBound-longest.lowerBound,height:1))
+                if window.id == testWindow { result.insert(ledge,at:0) } else { result.append(ledge) }
             }
-            if result.count>=8 && testWindow==nil { break }
         }
         return result
     }
@@ -110,13 +128,15 @@ final class FrostScene {
         root.addSublayer(truck)
     }
 
-    func update(at now: Double, frame: CGRect) {
-        if now-lastScan>=0.21 {
+    func update(at now: Double, frame: CGRect, force: Bool=false) {
+        var changed=false
+        if force || now-lastScan>=WindowLedges.refreshInterval {
             lastScan=now
             CATransaction.begin();CATransaction.setDisableActions(true)
             ledges=WindowLedges.visible(in:frame,testWindow:testWindow)
             root.frame=CGRect(origin:.zero,size:frame.size)
             let ids=Set(ledges.map(\.id))
+            changed=Set(banks.keys) != ids
             for id in Array(banks.keys) where !ids.contains(id) {
                 if let gone=banks.removeValue(forKey:id) {
                     for layer in [gone.shade,gone.snow,gone.shine,gone.ice]+gone.bulbs { layer.removeFromSuperlayer() }
@@ -130,6 +150,7 @@ final class FrostScene {
             }
             for ledge in ledges {
                 if var old=banks[ledge.id] {
+                    changed = changed || old.ledge.rect != ledge.rect
                     old.ledge=ledge
                     banks[ledge.id]=old
                 } else {
@@ -149,7 +170,7 @@ final class FrostScene {
                         return layer
                     }
                     for l in [shade,snow,shine,ice]+bulbs { root.addSublayer(l) }
-                    let starting=(0..<40).map { i in 1.2 + 1.65*abs(sin(CGFloat(i)*0.37+CGFloat(ledge.id%7))) }
+                    let starting=(0..<40).map { i in 2.7 + 1.9*abs(sin(CGFloat(i)*0.37+CGFloat(ledge.id%7))) }
                     banks[ledge.id]=Bank(ledge:ledge,depths:starting,snow:snow,shine:shine,shade:shade,ice:ice,bulbs:bulbs)
                 }
             }
@@ -162,7 +183,7 @@ final class FrostScene {
             CATransaction.commit()
         }
         updateWindowPlow(at:now)
-        if now-lastPaint>=0.11 {
+        if changed || now-lastPaint>=0.09 {
             CATransaction.begin();CATransaction.setDisableActions(true)
             lastPaint=now
             for id in banks.keys {
