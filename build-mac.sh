@@ -16,6 +16,8 @@ APP="$STAGE/AnnanWinterDesk.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" App/main.swift App/Season.swift -o "$APP/Contents/MacOS/AnnanWinterDesk"
 cp Art/*.jpg Art/WinterLullaby.wav "$APP/Contents/Resources/"
+xcrun swift Art/MakeAppIcon.swift "$STAGE/WinterDesk.iconset"
+iconutil -c icns "$STAGE/WinterDesk.iconset" -o "$APP/Contents/Resources/WinterDesk.icns"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -25,10 +27,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>org.annan.winterdesk</string>
 <key>CFBundleExecutable</key><string>AnnanWinterDesk</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.3.0</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>0.4.0</string>
+<key>CFBundleVersion</key><string>4</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
-<key>LSUIElement</key><true/>
+<key>CFBundleIconFile</key><string>WinterDesk.icns</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST

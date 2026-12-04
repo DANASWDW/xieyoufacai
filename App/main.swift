@@ -71,6 +71,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var snow = true
     private var density = 10
     private var player: AVAudioPlayer?
+    private var panel: NSWindow?
+    private var snowButton: NSButton?
+    private var snowAmount: NSSegmentedControl?
+    private var musicButton: NSButton?
     private let wallpaperStore = "wallpaperSnapshots.v1"
     private let smoke = CommandLine.arguments.contains("--desktop-smoke-test")
     private let startTime = ProcessInfo.processInfo.systemUptime
@@ -91,6 +95,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace.addObserver(self,selector:#selector(sessionActivated(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
         apply()
         if smoke { runTopEdgeSmokeTest() }
+        else { showControls() }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showControls()
+        return false
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let m=NSMenu()
+        m.addItem(item("打开雪夜控制面板",#selector(showControls)))
+        m.addItem(item(snow ? "暂停顶部飘雪" : "恢复顶部飘雪",#selector(toggleSnow)))
+        m.addItem(item("切换雪量",#selector(changeDensity)))
+        return m
+    }
+
+    @objc private func showControls() {
+        if panel == nil {
+            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:398,height:310),
+                           styleMask:[.titled,.closable,.miniaturizable],
+                           backing:.buffered,defer:false)
+            w.title="Annan 雪夜桌面"
+            w.isReleasedWhenClosed=false
+            let icon=NSImageView(image:NSApp.applicationIconImage)
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.widthAnchor.constraint(equalToConstant:76).isActive=true
+            icon.heightAnchor.constraint(equalToConstant:76).isActive=true
+            let title=NSTextField(labelWithString:"雪夜桌面")
+            title.font = .systemFont(ofSize:26,weight:.semibold)
+            let subtitle=NSTextField(labelWithString:"让雪落在屏幕最顶端。")
+            subtitle.textColor = .secondaryLabelColor
+            let copy=NSStackView(views:[title,subtitle]); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing=3
+            let hero=NSStackView(views:[icon,copy]); hero.spacing=10; hero.alignment = .centerY
+
+            let toggle=NSButton(checkboxWithTitle:"顶部外沿飘雪",target:self,action:#selector(toggleSnow))
+            let amounts=NSSegmentedControl(labels:["小雪","中雪","大雪"],trackingMode:.selectOne,target:self,action:#selector(pickDensity(_:)))
+            amounts.setAccessibilityLabel("雪量")
+            amounts.controlSize = .large
+            let densityLabel=NSTextField(labelWithString:"雪量")
+            let amountRow=NSStackView(views:[densityLabel,amounts]); amountRow.spacing=12; amountRow.alignment = .centerY
+            let music=NSButton(checkboxWithTitle:"播放原创音乐",target:self,action:#selector(toggleMusic))
+            let calendar=NSButton(title:"打开圣诞日历",target:self,action:#selector(openCalendar))
+            let extras=NSStackView(views:[music,calendar]); extras.spacing=20; extras.alignment = .centerY
+            let hint=NSTextField(wrappingLabelWithString:"雪花不会进入应用窗口，也不会影响状态图标。关闭面板后动画继续运行。")
+            hint.textColor = .secondaryLabelColor
+            hint.maximumNumberOfLines=2
+            let stack=NSStackView(views:[hero,toggle,amountRow,extras,hint])
+            stack.orientation = .vertical; stack.alignment = .leading; stack.spacing=14
+            stack.translatesAutoresizingMaskIntoConstraints=false
+            guard let root=w.contentView else { return }
+            root.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:25),
+                stack.trailingAnchor.constraint(equalTo:root.trailingAnchor,constant:-25),
+                stack.centerYAnchor.constraint(equalTo:root.centerYAnchor),
+                hint.widthAnchor.constraint(lessThanOrEqualToConstant:348)
+            ])
+            panel=w; snowButton=toggle; snowAmount=amounts; musicButton=music
+            w.center()
+        }
+        syncPanel()
+        NSApp.activate(ignoringOtherApps:true)
+        panel?.deminiaturize(nil)
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func pickDensity(_ sender: NSSegmentedControl) {
+        let values=[6,10,15]
+        guard values.indices.contains(sender.selectedSegment) else { return }
+        density=values[sender.selectedSegment]
+        apply()
+    }
+
+    private func syncPanel() {
+        snowButton?.state=snow ? .on : .off
+        let index=density == 6 ? 0 : (density == 10 ? 1 : 2)
+        snowAmount?.selectedSegment=index
+        snowAmount?.isEnabled=snow
+        musicButton?.state=player?.isPlaying == true ? .on : .off
     }
 
     func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges() }
@@ -143,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Top-edge test passed: only four points at screen top, notch exclusion, pass-through input, changing snow frames, pause/resume, bundled resources.") }
+            else { print("Smoke test passed: top-edge snow, Dock icon and menu, reopen controls, density, pause/resume, and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -171,6 +254,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard timer == nil, edges.isEmpty, status.button?.image != nil else { finish("pause did not clear edge") }
         toggleSnow()
         guard timer?.isValid == true, !edges.isEmpty else { finish("resume did not restore edge") }
+        guard NSApp.activationPolicy() == .regular,
+              let url=Bundle.main.url(forResource:"WinterDesk",withExtension:"icns"),
+              NSImage(contentsOf:url)?.isValid == true,
+              applicationDockMenu(NSApp)?.items.count == 3 else { finish("missing Dock integration") }
+        _ = applicationShouldHandleReopen(NSApp,hasVisibleWindows:false)
+        guard panel?.isVisible == true, let selector=snowAmount, let switcher=snowButton else { finish("Dock reopen did not show controls") }
+        selector.selectedSegment=2
+        pickDensity(selector)
+        guard density == 15 else { finish("panel snow density not applied") }
+        switcher.performClick(nil)
+        guard !snow, timer == nil, edges.isEmpty else { finish("panel toggle failed") }
+        switcher.performClick(nil)
+        guard snow, !edges.isEmpty else { finish("panel resume failed") }
+        panel?.orderOut(nil)
         for name in artNames {
             guard let url = Bundle.main.url(forResource:name,withExtension:"jpg"), NSImage(contentsOf:url)?.isValid == true
             else { finish("missing art: " + name) }
@@ -205,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m=NSMenu()
         let title=NSMenuItem(title:"Annan 雪夜桌面",action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
+        m.addItem(item("打开控制面板",#selector(showControls)))
         m.addItem(item("顶部外沿飘雪",#selector(toggleSnow),state:snow))
         m.addItem(item("切换雪量：\(density == 6 ? "小雪" : density == 10 ? "中雪" : "大雪")",#selector(changeDensity)))
         m.addItem(.separator())
@@ -217,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         m.addItem(item("退出",#selector(quit)))
         status.menu=m
+        syncPanel()
     }
     @objc private func toggleSnow(){snow.toggle();apply()}
     @objc private func changeDensity(){density = density == 6 ? 10 : (density == 10 ? 15 : 6);apply()}
@@ -329,5 +428,5 @@ final class DoorController:NSObject {
 let app=NSApplication.shared
 let appController=AppDelegate()
 app.delegate=appController
-app.setActivationPolicy(.accessory)
+app.setActivationPolicy(.regular)
 app.run()
