@@ -1,0 +1,26 @@
+name: macOS build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build-mac.sh
+      - run: xcrun swiftc App/Season.swift Tests/SeasonSpec.swift -o /tmp/winterdesk-season && /tmp/winterdesk-season
+      - run: node --test Tests/core.test.cjs && node Tests/preview-smoke.cjs
+      - run: |
+          arch=$(uname -m)
+          ditto -c -k --keepParent dist/AnnanWinterDesk.app "dist/AnnanWinterDesk-macos-${arch}.zip"
+          cd dist
+          shasum -a 256 ./*.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AnnanWinterDesk-mac
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt

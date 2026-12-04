@@ -1,0 +1,71 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Annan 雪夜桌面 · 交互预览</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#0b1423;color:#f2f7ff;--muted:#bbcde1;--ice:#a5e7f8}
+*{box-sizing:border-box} body{margin:0} main{max-width:1110px;padding:42px 22px 32px;margin:auto} .eyebrow{font:700 11px/1.4 system-ui;letter-spacing:.22em;color:#a5e7f8} h1{font-size:clamp(2.5rem,7vw,5.2rem);margin:9px 0 0;letter-spacing:-.054em;line-height:1.03} h2{font-size:1.1rem;margin:0 0 12px} p{line-height:1.6;color:var(--muted)} .lede{margin:12px 0 24px}.stage{height:clamp(395px,65vw,610px);position:relative;isolation:isolate;overflow:hidden;touch-action:pan-y;border:1px solid #3c5573;border-radius:23px;background:#203956 center/cover no-repeat;box-shadow:0 24px 70px #050a156c;transition:background-image .25s} canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.mock{position:absolute;top:22%;left:7%;width:47%;height:47%;min-width:175px;background:#0d1829ef;padding:16px;border:1px solid #5e718c;border-radius:13px;box-shadow:0 12px 35px #070e18a3;overflow:hidden;color:#afd8e6} .mock:before{content:'● ● ●';color:#e2a379;letter-spacing:3px} .mock pre{font:clamp(10px,1.55vw,15px)/1.75 ui-monospace,monospace;white-space:pre-wrap}.mock small{color:#bacde2}.timer{position:absolute;z-index:4;top:14px;right:16px;border:1px solid #a7c2df77;border-radius:26px;padding:7px 12px;background:#101b31e0;font-size:.86rem}
+.controls{display:flex;flex-wrap:wrap;gap:9px;margin:17px 0}.controls label{display:flex;align-items:center;gap:6px}
+button,select{background:#17293d;border:1px solid #567292;color:#eff7ff;border-radius:9px;padding:9px 11px;font:inherit}button{cursor:pointer}button[aria-pressed=true]{background:#b1eafa;color:#122a40;border-color:#b1eafa;font-weight:700} button:disabled{opacity:.43;cursor:not-allowed}:focus-visible{outline:2px solid #ffc984;outline-offset:3px}.meta{display:flex;justify-content:space-between;gap:8px;font-size:.82rem;color:var(--muted)}.fine{font-size:.84rem}.cal{margin-top:20px;background:#132337;border:1px solid #395675;border-radius:15px;padding:18px}.doors{display:grid;grid-template-columns:repeat(5,minmax(0,52px));gap:6px}.doors button{padding:5px 2px}.doors button.open{background:#f5cc80;color:#202b4a}@media(max-width:540px){main{padding:26px 11px}.mock{width:58%;left:5%;padding:9px}.stage{height:402px}.meta{display:block}} @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<main><div class="eyebrow">ANNAN WINTER DESK · OFFLINE PREVIEW</div><h1>让雪落在窗沿。</h1><p class="lede">雪夜木屋、彩灯、积雪与一只雪人。睡前也好，写代码也好。</p>
+<section class="stage" aria-label="雪夜效果预览" id="stage"><div class="mock" id="ledge" aria-hidden="true"><pre>冬夜的工作台
+<span>let night = "雪落无声"</span>
+<span>let window = "暖灯亮着"</span></pre><small>模拟窗口 · 用来演示雪花落点</small></div><canvas id="fx" aria-hidden="true"></canvas><div class="timer" id="timer"></div></section>
+<section class="controls" aria-label="预览控制"><label>背景 <select id="theme"><option value="Cabin">蓝夜木屋</option><option value="Aurora">极光森林</option><option value="Twilight">暮色灯火</option></select></label><button id="snow" aria-pressed="true">飘雪</button><button id="lights" aria-pressed="true">彩灯</button><button id="border" aria-pressed="false">环绕彩灯</button><button id="man" aria-pressed="true">雪人</button><button id="clear">清除积雪</button></section>
+<div class="meta"><span id="note" role="status">当前：蓝夜木屋</span><span>浏览器预览只在本页生效，不覆盖真实窗口。</span></div>
+<section class="cal"><h2>圣诞日历</h2><p id="calhint"></p><div class="doors" id="doors"></div><p id="gift" aria-live="polite"></p></section>
+<p class="fine">离线运行 · 无账号、广告或追踪 · Annan 雪夜桌面</p></main>
+<script>
+__CORE__
+const art=__ART__;
+const $=id=>document.getElementById(id), stage=$("stage"), rectEl=$("ledge"),cv=$("fx"),g=cv.getContext("2d");
+const state={snow:!matchMedia("(prefers-reduced-motion: reduce)").matches,lights:true,border:false,man:true,theme:"Cabin"};
+let w=1,h=1,r={x:0,y:0,w:1,h:1},fl=[], pile=new Float32Array(32),prev=0;
+function make(start){return{x:Math.random()*w,y:start?Math.random()*h:-10,v:20+Math.random()*47,sz:0.6+Math.random()*2.2,p:Math.random()*6.28}}
+function size(){
+ const b=stage.getBoundingClientRect(),a=rectEl.getBoundingClientRect(),d=Math.min(2,devicePixelRatio);
+ w=b.width;h=b.height;cv.width=Math.max(1,Math.round(w*d));cv.height=Math.max(1,Math.round(h*d));g.setTransform(d,0,0,d,0,0);
+ r={x:a.left-b.left,y:a.top-b.top,w:a.width,h:a.height};fl=Array.from({length:Math.min(175,Math.round(w/5))},()=>make(true));
+}
+function circle(x,y,s,c){g.beginPath();g.fillStyle=c;g.arc(x,y,s,0,6.29);g.fill()}
+const hues=["#ffcb73","#ee90ab","#a2f3da","#9cc0ff"];
+function strand(x,y,u,v){
+ const k=Math.max(2,Math.round(Math.hypot(u-x,v-y)/18));g.beginPath();g.strokeStyle="#253d38";g.moveTo(x,y);g.lineTo(u,v);g.stroke();
+ for(let i=0;i<=k;i++){let a=i/k,px=x+(u-x)*a,py=y+(v-y)*a;g.globalAlpha=.26;circle(px,py,6.5,hues[i%4]);g.globalAlpha=1;circle(px,py,2.8,hues[i%4]);}
+}
+function animation(t){
+ const s=Math.min(.05,prev?(t-prev)/1000:0);prev=t;g.clearRect(0,0,w,h);
+ if(state.snow){
+  fl.forEach((f,i)=>{let ny=f.y+f.v*s;f.x=(f.x+Math.sin(f.p+t/1000)*12*s+w)%w;
+   if(hits(f.y,ny,f.x,r)){let n=pileIndex(f.x,r);pile[n]=Math.min(15,pile[n]+.95);fl[i]=make(false);}
+   else if(ny>h+5)fl[i]=make(false);else{f.y=ny;circle(f.x,f.y,f.sz,'#ecf7ffbc');}
+  });
+  g.beginPath();g.moveTo(r.x,r.y+1);for(let i=0;i<32;i++)g.lineTo(r.x+i*r.w/31,r.y-pile[i]);
+  g.lineTo(r.x+r.w,r.y+1);g.closePath();g.fillStyle="#eaf6ff";g.fill();
+ }
+ if(state.lights){strand(r.x+4,r.y-2,r.x+r.w-4,r.y-2);if(state.border){strand(r.x+3,r.y,r.x+3,r.y+r.h);strand(r.x+r.w-3,r.y,r.x+r.w-3,r.y+r.h);strand(r.x+3,r.y+r.h,r.x+r.w-3,r.y+r.h);}}
+ if(state.man){
+  let x=r.x+r.w*.8,y=r.y-4;
+  circle(x,y-11,11,'#eff7ff');circle(x,y-27,8.5,'#eff7ff');circle(x,y-40,7,'#eff7ff');
+  circle(x-2.4,y-42,1.1,'#1f2940');circle(x+2.4,y-42,1.1,'#1f2940');circle(x+1,y-38.3,1.4,'#e99335');
+  g.fillStyle='#ea6473';g.fillRect(x-7,y-34,14,3);
+ }
+ requestAnimationFrame(animation);
+}
+function applyTheme(name){state.theme=checkedTheme(name);stage.style.backgroundImage="url("+art[state.theme]+")";$("note").textContent="当前："+$("theme").selectedOptions[0].textContent;}
+$("theme").addEventListener("change",()=>applyTheme($("theme").value));applyTheme("Cabin");
+for(const id of ["snow","lights","border","man"]){
+ $(id).setAttribute("aria-pressed",state[id]);$(id).addEventListener("click",()=>{
+  state[id]=!state[id];$(id).setAttribute("aria-pressed",state[id]);
+  if(id==="border"&&state.border&&!state.lights){state.lights=true;$("lights").setAttribute("aria-pressed","true");}
+ });
+}
+$("clear").onclick=()=>{pile.fill(0);$("note").textContent="窗沿积雪已清除";};
+const now=new Date(), sc=season(now.getFullYear(),now.getMonth()+1,now.getDate());
+$("timer").textContent=sc.days===0?"圣诞快乐":"距圣诞节 "+sc.days+" 天";
+$("calhint").textContent=sc.unlocked?"已解锁前 "+sc.unlocked+" 扇门。":"每年 12 月 1 日开始解锁。";
+const wishes=["雪落在窗沿，今天给自己留一盏暖灯。","停一停，数三片方向不同的雪。","把一颗想法像礼物一样收藏起来。","给今天的代码留一句好懂的注释。","今晚窗外下雪，灯一直亮着。"];
+for(let d=1;d<=25;d++){const b=document.createElement("button");b.textContent=d;b.disabled=d>sc.unlocked;b.onclick=()=>{
+ b.classList.add("open");b.textContent="✓ "+d;$("gift").textContent=d===25?"25 · 圣诞快乐，愿你等到自己的雪。":d+" · "+wishes[(d-1)%5];
+};$("doors").append(b);}
+new ResizeObserver(size).observe(stage);size();requestAnimationFrame(animation);
+</script></html>
