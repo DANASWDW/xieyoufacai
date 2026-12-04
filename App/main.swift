@@ -93,12 +93,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         if defaults.object(forKey:"snow") != nil { snow=defaults.bool(forKey:"snow") }
         let saved = defaults.integer(forKey:"menuBarDensity")
-        if [6,10,19].contains(saved) { density=saved }
+        if [6,10,15,19].contains(saved) { density=min(saved,15) }
         if defaults.object(forKey:"fullScreenSnow") != nil { immersive=defaults.bool(forKey:"fullScreenSnow") }
         videoScene=defaults.bool(forKey:"videoScene")
         warmLights=defaults.bool(forKey:"warmLights")
         if smoke { snow=true; immersive=true; videoScene=false }
-        if launchScene { videoScene=true; snow=true; immersive=true; density=19 }
+        if launchScene { videoScene=true; snow=true; immersive=true; density=15 }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.toolTip = "Annan 雪夜桌面"
         status.button?.setAccessibilityLabel("Annan 雪夜桌面")
@@ -188,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func pickDensity(_ sender: NSSegmentedControl) {
-        let values=[6,10,19]
+        let values=[6,10,15]
         guard values.indices.contains(sender.selectedSegment) else { return }
         density=values[sender.selectedSegment]
         apply()
@@ -403,7 +403,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !fields.isEmpty else { finish("full scope did not restore the field") }
         selector.selectedSegment=2
         pickDensity(selector)
-        guard density == 19 else { finish("panel snow density not applied") }
+        guard density == 15 else { finish("panel snow density not applied") }
         switcher.performClick(nil)
         guard !snow, timer == nil, edges.isEmpty, fields.isEmpty else { finish("panel toggle failed") }
         switcher.performClick(nil)
@@ -510,7 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         syncPanel()
     }
     @objc private func toggleSnow(){snow.toggle();apply()}
-    @objc private func changeDensity(){density = density == 6 ? 10 : (density == 10 ? 19 : 6);apply()}
+    @objc private func changeDensity(){density = density == 6 ? 10 : (density == 10 ? 15 : 6);apply()}
     @objc private func toggleMusic(){
         if player?.isPlaying == true { player?.stop();apply();return }
         guard let url=Bundle.main.url(forResource:"WinterLullaby",withExtension:"wav") else {return}

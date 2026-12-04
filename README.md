@@ -1,4 +1,4 @@
-# Annan 雪夜桌面 / Annan WinterDesk 0.6.0
+# Annan 雪夜桌面 / Annan WinterDesk 0.6.1
 
 原生 Swift + AppKit 实时飘雪。全屏模式下，远处细雪、近处饱满雪粒和旋转冰晶从上向下飘落。顶部状态栏留空，不挡时钟、刘海、电量等，也不拦截点击。随时可以切回仅顶部外沿。
 
