@@ -70,7 +70,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dockWinter = true
     private var dockStage: NSWindow?
     private var dockCheckedAt: Double = -1
-    private var warmLights = false
+    private var lightsMode = 1
+    private var sweepTool = 0
+    private var selectedWind = 0
+    private var lastPointer: CGPoint?
+    private let windOptions: [CGFloat] = [-54,-23,0,23,54]
+    private var toolControl: NSSegmentedControl?
+    private var windControl: NSSegmentedControl?
     private var demoPanelID: UInt32?
     private let launchScene = CommandLine.arguments.contains("--video-scene")
     private var currentSegments: [NSRect] = []
@@ -100,9 +106,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if defaults.object(forKey:"fullScreenSnow") != nil { immersive=defaults.bool(forKey:"fullScreenSnow") }
         videoScene=defaults.bool(forKey:"videoScene")
-        warmLights=defaults.bool(forKey:"warmLights")
+        if defaults.object(forKey:"windowLightMode") != nil {
+            lightsMode=min(2,max(0,defaults.integer(forKey:"windowLightMode")))
+        } else if defaults.bool(forKey:"warmLights") { lightsMode=2 }
+        sweepTool=min(2,max(0,defaults.integer(forKey:"sweepTool")))
+        selectedWind=min(2,max(-2,defaults.integer(forKey:"selectedWind")))
         if defaults.object(forKey:"dockWinter") != nil { dockWinter=defaults.bool(forKey:"dockWinter") }
-        if smoke { snow=true; immersive=true; videoScene=false; density=150; dockWinter=true }
+        if smoke { snow=true; immersive=true; videoScene=false; density=150; dockWinter=true; sweepTool=0; selectedWind=0 }
         if launchScene { videoScene=true; snow=true; immersive=true; density=150 }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.toolTip = "Annan 雪夜桌面"
@@ -139,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showControls() {
         if panel == nil {
-            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:420,height:438),
+            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:440,height:530),
                            styleMask:[.titled,.closable,.miniaturizable],
                            backing:.buffered,defer:false)
             w.title="Annan 雪夜桌面"
@@ -168,13 +178,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let scopeRow=NSStackView(views:[scopeLabel,scope]); scopeRow.spacing=12; scopeRow.alignment = .centerY
             let densityLabel=NSTextField(labelWithString:"雪量")
             let amountRow=NSStackView(views:[densityLabel,amounts]); amountRow.spacing=12; amountRow.alignment = .centerY
+            let tools=NSSegmentedControl(labels:["关闭","手套","雪铲"],trackingMode:.selectOne,target:self,action:#selector(pickTool(_:)))
+            tools.setAccessibilityLabel("扫雪工具")
+            let toolRow=NSStackView(views:[NSTextField(labelWithString:"扫雪"),tools]);toolRow.spacing=12;toolRow.alignment = .centerY
+            let winds=NSSegmentedControl(labels:["←←","←","静","→","→→"],trackingMode:.selectOne,target:self,action:#selector(pickWind(_:)))
+            winds.setAccessibilityLabel("风向和风力")
+            let windRow=NSStackView(views:[NSTextField(labelWithString:"风向"),winds]);windRow.spacing=12;windRow.alignment = .centerY
             let music=NSButton(checkboxWithTitle:"播放原创音乐",target:self,action:#selector(toggleMusic))
             let calendar=NSButton(title:"打开圣诞日历",target:self,action:#selector(openCalendar))
             let extras=NSStackView(views:[music,calendar]); extras.spacing=20; extras.alignment = .centerY
-            let hint=NSTextField(wrappingLabelWithString:"全屏模式避开状态图标，雪花不会拦截点击。关闭面板后动画继续运行。")
+            let hint=NSTextField(wrappingLabelWithString:"选手套或雪铲后，把鼠标沿窗沿或 Dock 上的雪堆划过。不需要按住鼠标，也不会拦截点击。")
             hint.textColor = .secondaryLabelColor
             hint.maximumNumberOfLines=2
-            let stack=NSStackView(views:[hero,dockBox,scene,toggle,scopeRow,amountRow,extras,hint])
+            let stack=NSStackView(views:[hero,dockBox,scene,toggle,scopeRow,amountRow,toolRow,windRow,extras,hint])
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing=14
             stack.translatesAutoresizingMaskIntoConstraints=false
             guard let root=w.contentView else { return }
@@ -185,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stack.centerYAnchor.constraint(equalTo:root.centerYAnchor),
                 hint.widthAnchor.constraint(lessThanOrEqualToConstant:348)
             ])
-            panel=w; sceneButton=scene; dockSnowButton=dockBox; snowButton=toggle; snowAmount=amounts; snowScope=scope; musicButton=music
+            panel=w; sceneButton=scene; dockSnowButton=dockBox; snowButton=toggle; snowAmount=amounts; snowScope=scope; musicButton=music; toolControl=tools; windControl=winds
             w.center()
         }
         syncPanel()
@@ -210,7 +226,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleDockWinter(){dockWinter.toggle();apply()}
 
-    @objc private func toggleLights(){warmLights.toggle();apply()}
+    @objc private func toggleLights(){lightsMode=(lightsMode+1)%3;apply()}
+    @objc private func triggerWindowPlow(){
+        if !videoScene { videoScene=true }
+        snow=true;immersive=true
+        apply()
+        let now=ProcessInfo.processInfo.systemUptime-startTime
+        for w in fields {
+            if let frost=(w.contentView as? SnowfallView)?.frost {
+                frost.update(at:now,frame:w.frame)
+                if frost.startWindowPlow(at:now) { return }
+            }
+        }
+    }
+    @objc private func cycleTool(){sweepTool=(sweepTool+1)%3; lastPointer=nil;apply()}
+    @objc private func pickTool(_ sender:NSSegmentedControl){
+        guard (0...2).contains(sender.selectedSegment) else { return }
+        sweepTool=sender.selectedSegment;lastPointer=nil;apply()
+    }
+    @objc private func pickWind(_ sender:NSSegmentedControl){
+        guard (0...4).contains(sender.selectedSegment) else { return }
+        selectedWind=sender.selectedSegment-2
+        apply()
+    }
 
     @objc private func toggleVideoScene() {
         videoScene.toggle()
@@ -231,6 +269,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         snowAmount?.isEnabled=snow
         snowScope?.selectedSegment=immersive ? 1 : 0
         snowScope?.isEnabled=snow
+        toolControl?.selectedSegment=sweepTool
+        toolControl?.isEnabled=snow
+        windControl?.selectedSegment=selectedWind+2
+        windControl?.isEnabled=snow
         musicButton?.state=player?.isPlaying == true ? .on : .off
     }
 
@@ -336,12 +378,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let now=ProcessInfo.processInfo.systemUptime-startTime
         if now-lastLayout > 0.5 { updateLayout(); lastLayout=now }
         if now-dockCheckedAt>1.15 { updateDockStage();dockCheckedAt=now }
-        (dockStage?.contentView as? DockWinterView)?.advance(at:now,density:density)
+        let pointer = sweepTool>0 ? NSEvent.mouseLocation : nil
+        let previous=lastPointer
+        lastPointer=pointer
+        func sweepPoints(for w:NSWindow) -> (CGPoint,CGPoint)? {
+            guard let from=previous,let to=pointer,w.frame.insetBy(dx:-12,dy:-5).contains(to),
+                  hypot(to.x-from.x,to.y-from.y)<170 else { return nil }
+            func local(_ p:CGPoint)->CGPoint { CGPoint(x:p.x-w.frame.minX,y:p.y-w.frame.minY) }
+            return (local(from),local(to))
+        }
+        if let stage=dockStage,let v=stage.contentView as? DockWinterView {
+            if let (from,to)=sweepPoints(for:stage) { v.sweep(from:from,to:to,shovel:sweepTool==2) }
+            v.advance(at:now,density:density)
+        }
         for w in fields {
             guard let snowfield=w.contentView as? SnowfallView else { continue }
-            snowfield.frost?.lightsEnabled=warmLights
+            snowfield.userWind=windOptions[selectedWind+2]
+            snowfield.frost?.lightsMode=lightsMode
             snowfield.frost?.testWindow = (smoke || panel?.isKeyWindow == true) ? demoPanelID : nil
             snowfield.frost?.update(at:now,frame:w.frame)
+            if let (from,to)=sweepPoints(for:w) { snowfield.frost?.sweep(from:from,to:to,shovel:sweepTool==2,at:now) }
             snowfield.advance(at:now,density:density)
         }
         for w in edges {
@@ -355,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, Dock threshold, bidirectional plowing and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, Dock threshold, bidirectional plowing and two red-hat snowmen, verified small/mid/large ratios, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -421,6 +477,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !fields.isEmpty, fields.allSatisfy({ $0.isVisible && $0.ignoresMouseEvents && currentFields.contains($0.frame) }),
               let field=fields.first, let snowView=field.contentView as? SnowfallView
         else { finish("full-screen field missing or intercepts input") }
+        guard let windField=dockStage?.contentView as? DockWinterView else { finish("dock tools missing") }
+        var brushed=windField.model
+        for _ in 0..<90 { brushed.step(0.025) }
+        guard brushed.sweep(fraction:0.5,direction:1,shovel:true)>0 else { finish("dock shovel did not remove snow") }
         let before=snowView.snapshot()
         let now=ProcessInfo.processInfo.systemUptime-startTime
         snowView.advance(at:now+0.04,density:density)
@@ -482,6 +542,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let oldDepth=frost.bankDepth(on:id)
             for _ in 0..<15 { _=frost.catchFlake(x:ledge.midX,from:ledge.minY+4,to:ledge.minY-2) }
             guard frost.bankDepth(on:id)>oldDepth else { finish("snow did not accumulate on the ledge") }
+            let removed=frost.sweep(from:CGPoint(x:ledge.midX-16,y:ledge.minY+7),
+                                    to:CGPoint(x:ledge.midX+11,y:ledge.minY+7),shovel:true,at:t+0.01)
+            guard removed>0 else { finish("window shovel did not move snow") }
+            guard frost.startWindowPlow(at:t+0.03) else { finish("window plow did not start on selected ledge") }
             let target=fixture.frame.offsetBy(dx:44,dy:-15)
             fixture.setFrame(target,display:true,animate:false)
             fixture.makeKeyAndOrderFront(nil)
@@ -514,7 +578,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults.set(density,forKey:"menuBarDensity")
             defaults.set(immersive,forKey:"fullScreenSnow")
             defaults.set(videoScene,forKey:"videoScene")
-            defaults.set(warmLights,forKey:"warmLights")
+            defaults.set(lightsMode,forKey:"windowLightMode")
+            defaults.set(sweepTool,forKey:"sweepTool")
+            defaults.set(selectedWind,forKey:"selectedWind")
             defaults.set(dockWinter,forKey:"dockWinter")
         }
         updateDockStage()
@@ -536,7 +602,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let title=NSMenuItem(title:"Annan 雪夜桌面",action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
         m.addItem(item("打开控制面板",#selector(showControls)))
-        m.addItem(item("窗沿暖色彩灯",#selector(toggleLights),state:warmLights))
+        m.addItem(item("窗沿灯：\(["关闭","彩色闪灯","暖白闪灯"][lightsMode])",#selector(toggleLights)))
+        m.addItem(item("派出窗沿推雪车",#selector(triggerWindowPlow)))
+        m.addItem(item("扫雪工具：\(["关闭","手套","雪铲"][sweepTool])",#selector(cycleTool)))
         m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
         m.addItem(item("Dock 冬景：雪屋、推雪车、雪橇",#selector(toggleDockWinter),state:dockWinter))
         m.addItem(item("开启飘雪",#selector(toggleSnow),state:snow))

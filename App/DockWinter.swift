@@ -45,6 +45,21 @@ struct DockWinterModel {
     private(set) var thrown: CGFloat=0
     var maxSnow: CGFloat { banks.max() ?? 0 }
 
+    @discardableResult
+    mutating func sweep(fraction: CGFloat,direction: CGFloat,shovel: Bool) -> CGFloat {
+        guard pass == .gathering, fraction >= 0, fraction <= 1 else { return 0 }
+        let index=Int(fraction*CGFloat(banks.count-1))
+        let reach=shovel ? 3 : 2
+        var removed:CGFloat=0
+        for i in max(0,index-reach)...min(banks.count-1,index+reach) {
+            let amount=min(banks[i],shovel ? 5 : 1.3)
+            banks[i]-=amount
+            removed+=amount
+        }
+        if !shovel { banks[max(0,min(banks.count-1,index+(direction>=0 ? 4 : -4)))]+=removed*0.28 }
+        return removed
+    }
+
     mutating func step(_ dt: CGFloat, snowfall: CGFloat=1) {
         clock+=dt
         stage+=dt
@@ -92,6 +107,7 @@ final class DockWinterView: NSView {
     static let dogCount=3
     private(set) var model=DockWinterModel()
     private var last: Double?
+    private var sweepFlash: (x:CGFloat,born:CGFloat,direction:CGFloat)?
     override var isOpaque: Bool { false }
 
     func advance(at time: Double, density: Int) {
@@ -99,6 +115,13 @@ final class DockWinterView: NSView {
         last=time
         model.step(dt,snowfall:CGFloat(density)/150)
         needsDisplay=true
+    }
+
+    func sweep(from: CGPoint,to: CGPoint,shovel: Bool) {
+        let dx=to.x-from.x
+        guard abs(dx)>2,min(from.y,to.y)<30,max(from.y,to.y)>1,bounds.width>100 else { return }
+        let removed=model.sweep(fraction:(to.x-29)/(bounds.width-58),direction:dx,shovel:shovel)
+        if removed>0.3 { sweepFlash=(to.x,model.clock,dx>=0 ? 1 : -1) }
     }
 
     private let ink=NSColor(srgbRed:0.12,green:0.19,blue:0.32,alpha:1)
@@ -294,6 +317,14 @@ final class DockWinterView: NSView {
             let drop=(t*(11+CGFloat(i%6)*2)+CGFloat(i)*19).truncatingRemainder(dividingBy:65)
             let r:CGFloat=i%3==0 ? 2.4 : 1.45
             oval(x,base+66-drop,r,r,snow.withAlphaComponent(0.78))
+        }
+        if let flash=sweepFlash, t-flash.born<0.38 {
+            let e=(t-flash.born)/0.38
+            for i in 0..<12 {
+                let j=CGFloat(i)
+                oval(flash.x+flash.direction*e*(9+j*2)+sin(j*2.9)*8,base+4+sin(e*CGFloat.pi)*(8+j*0.5),2,2,
+                     snow.withAlphaComponent(0.83*(1-e)))
+            }
         }
         let wave=0.5-0.5*cos(t*0.43)
         let heading=sin(t*0.43)

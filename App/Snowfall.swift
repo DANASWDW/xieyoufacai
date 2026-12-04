@@ -19,6 +19,7 @@ final class SnowfallView: NSView {
     private var elapsed: CGFloat = 0
     private var appliedDensity = 0
     private(set) var frost: FrostScene?
+    var userWind: CGFloat=0
     override var isOpaque: Bool { false }
 
     override init(frame: NSRect) {
@@ -105,7 +106,7 @@ final class SnowfallView: NSView {
         let dt=CGFloat(max(0,min(0.08,previous.map{time-$0} ?? 0)))
         previous=time
         elapsed+=dt
-        let wind=12*sin(elapsed*0.34)+5*sin(elapsed*0.91+0.4)
+        let wind=userWind+7*sin(elapsed*0.34)+4*sin(elapsed*0.91+0.4)
         for i in grains.indices {
             var s=grains[i]
             s.x+=(wind+s.sway*sin(elapsed*0.94+s.phase))*dt

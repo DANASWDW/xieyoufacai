@@ -66,12 +66,22 @@ final class FrostScene {
     private var banks: [UInt32:Bank] = [:]
     private let root=CALayer()
     private let man=CALayer()
+    private let truck=CALayer()
+    private struct Lap { let id:UInt32; let started:Double; var lastBin:Int }
+    private var lap: Lap?
+    private var lastLap: Double = -10
     private var lastScan: Double = -10
     private var lastPaint: Double = -10
     private var ledges: [IceLedge] = []
     private var focus: UInt32?
+    private var puffs: [CAShapeLayer] = []
+    private var lastSweep: Double = -10
+    private let festiveTints = [CGColor(red:1,green:0.71,blue:0.30,alpha:1),
+                                CGColor(red:1,green:0.30,blue:0.44,alpha:1),
+                                CGColor(red:0.28,green:0.92,blue:0.66,alpha:1)]
+    private let warmTint=CGColor(red:1,green:0.74,blue:0.38,alpha:1)
     var testWindow: UInt32?
-    var lightsEnabled = false
+    var lightsMode = 0
     var hasSnowman: Bool { !man.isHidden }
     func snowmanPosition() -> CGPoint { man.position }
     func bankDepth(on id: UInt32) -> CGFloat { banks[id]?.depths.max() ?? 0 }
@@ -90,6 +100,14 @@ final class FrostScene {
         man.isHidden=true
         man.zPosition=6
         root.addSublayer(man)
+        let truckImg=Self.makeTruck()
+        truck.bounds=CGRect(x:0,y:0,width:33,height:20)
+        truck.contents=truckImg
+        truck.contentsScale=2
+        truck.anchorPoint=CGPoint(x:0.5,y:0.05)
+        truck.zPosition=7
+        truck.isHidden=true
+        root.addSublayer(truck)
     }
 
     func update(at now: Double, frame: CGRect) {
@@ -102,6 +120,12 @@ final class FrostScene {
             for id in Array(banks.keys) where !ids.contains(id) {
                 if let gone=banks.removeValue(forKey:id) {
                     for layer in [gone.shade,gone.snow,gone.shine,gone.ice]+gone.bulbs { layer.removeFromSuperlayer() }
+                    if (gone.depths.max() ?? 0)>2.5 {
+                        for i in 0..<4 {
+                            emitSnow(x:gone.ledge.rect.minX+gone.ledge.rect.width*CGFloat(i+1)/5,
+                                     y:gone.ledge.rect.minY,toward:i%2==0 ? -1 : 1,count:5)
+                        }
+                    }
                 }
             }
             for ledge in ledges {
@@ -137,6 +161,7 @@ final class FrostScene {
             } else { focus=nil;man.isHidden=true }
             CATransaction.commit()
         }
+        updateWindowPlow(at:now)
         if now-lastPaint>=0.11 {
             CATransaction.begin();CATransaction.setDisableActions(true)
             lastPaint=now
@@ -168,8 +193,11 @@ final class FrostScene {
                 }
                 bank.ice.path=icicles
                 for (kind,lights) in bank.bulbs.enumerated() {
-                    lights.isHidden = !lightsEnabled
-                    if lightsEnabled {
+                    lights.isHidden = lightsMode == 0
+                    if lightsMode != 0 {
+                        let c=lightsMode == 1 ? festiveTints[kind] : warmTint
+                        lights.fillColor=c
+                        lights.shadowColor=c
                         let dots=CGMutablePath()
                         let count=Int(r.width/21)
                         for i in 0..<count where i%3==kind {
@@ -185,6 +213,123 @@ final class FrostScene {
                 man.position=CGPoint(x:man.position.x,y:bank.ledge.rect.minY+bank.depths[i]-0.7)
             }
             CATransaction.commit()
+        }
+    }
+
+    @discardableResult
+    func startWindowPlow(at now:Double) -> Bool {
+        guard lap==nil, let id=focus, let bank=banks[id], bank.ledge.rect.width>140 else { return false }
+        lap=Lap(id:id,started:now,lastBin:0)
+        return true
+    }
+
+    private func updateWindowPlow(at now:Double) {
+        if lap == nil, now-lastLap>5, let id=focus, let bank=banks[id],
+           bank.ledge.rect.width>140 && (bank.depths.max() ?? 0)>7.6 && bank.depths.reduce(0,+)>155 {
+            lap=Lap(id:id,started:now,lastBin:0)
+        }
+        guard var pass=lap,var bank=banks[pass.id] else { lap=nil;truck.isHidden=true;return }
+        let progress=min(1,max(0,(now-pass.started)/3.8))
+        let idx=min(bank.depths.count-1,Int(progress*Double(bank.depths.count-1)))
+        let r=bank.ledge.rect
+        let x=r.minX+CGFloat(progress)*r.width
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        truck.isHidden=false;truck.position=CGPoint(x:x,y:r.minY+1.6)
+        var swept:CGFloat=0
+        for i in pass.lastBin...max(pass.lastBin,idx) {
+            swept+=max(0,bank.depths[i]-0.6)
+            bank.depths[i]=min(0.6,bank.depths[i])
+        }
+        pass.lastBin=idx;lap=pass
+        banks[pass.id]=bank
+        CATransaction.commit()
+        if swept>0.9 && now-lastSweep>0.08 {
+            lastSweep=now
+            emitSnow(x:x+12,y:r.minY+2,toward:1,count:5)
+        }
+        if progress>=1 { lap=nil;lastLap=now;truck.isHidden=true }
+    }
+
+    private static func makeTruck() -> CGImage? {
+        guard let g=CGContext(data:nil,width:66,height:40,bitsPerComponent:8,bytesPerRow:264,
+            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        g.scaleBy(x:2,y:2)
+        let dark=CGColor(red:0.11,green:0.18,blue:0.31,alpha:1)
+        let amber=CGColor(red:1,green:0.65,blue:0.21,alpha:1)
+        func box(_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat,_ r:CGFloat,_ color:CGColor) {
+            g.setFillColor(color)
+            g.addPath(CGPath(roundedRect:CGRect(x:x,y:y,width:w,height:h),cornerWidth:r,cornerHeight:r,transform:nil))
+            g.fillPath()
+        }
+        box(1,1,23,8,4,dark);box(2,7,21,7,2,amber)
+        box(5,12,11,7,2,amber);box(7,13,7,4,1,dark)
+        for x in [5.0,11,17] { box(x,3,4,4,2,CGColor(gray:0.75,alpha:1)) }
+        g.setFillColor(amber);g.move(to:CGPoint(x:23,y:9));g.addLine(to:CGPoint(x:30,y:12))
+        g.addLine(to:CGPoint(x:32,y:1));g.addLine(to:CGPoint(x:24,y:1));g.closePath();g.fillPath()
+        return g.makeImage()
+    }
+
+    @discardableResult
+    func sweep(from: CGPoint, to: CGPoint, shovel: Bool, at time: Double) -> CGFloat {
+        let dx=to.x-from.x
+        let length=hypot(dx,to.y-from.y)
+        guard length>1.8 else { return 0 }
+        let radius:CGFloat=shovel ? 24 : 18
+        var cleared:CGFloat=0
+        for ledge in ledges {
+            let r=ledge.rect
+            guard max(from.y,to.y)>=r.minY-6, min(from.y,to.y)<=r.minY+radius,
+                  max(from.x,to.x)>=r.minX-radius,min(from.x,to.x)<=r.maxX+radius,
+                  var bank=banks[ledge.id] else { continue }
+            let left=min(from.x,to.x)-radius*0.5
+            let right=max(from.x,to.x)+radius*0.5
+            var moved:CGFloat=0
+            for i in bank.depths.indices {
+                let x=r.minX+CGFloat(i)*r.width/CGFloat(bank.depths.count-1)
+                guard x>=left && x<=right else { continue }
+                let amount=min(bank.depths[i],shovel ? 9 : min(2.7,length*0.14))
+                bank.depths[i]-=amount;moved+=amount
+            }
+            if !shovel && moved>0 {
+                let end=dx>=0 ? right+8 : left-8
+                let n=min(bank.depths.count-1,max(0,Int((end-r.minX)/r.width*CGFloat(bank.depths.count-1))))
+                bank.depths[n]=min(12,bank.depths[n]+moved*0.30)
+            }
+            cleared+=moved
+            banks[ledge.id]=bank
+            if moved>0.35 && time-lastSweep>0.032 {
+                lastSweep=time
+                emitSnow(x:max(r.minX,min(r.maxX,to.x)),y:r.minY+3,toward:dx>=0 ? 1 : -1,
+                         count:shovel ? 13 : 7)
+            }
+        }
+        return cleared
+    }
+
+    private func emitSnow(x: CGFloat,y: CGFloat,toward: CGFloat,count:Int) {
+        for _ in 0..<min(count,max(0,100-puffs.count)) {
+            let dot=CAShapeLayer()
+            let r=CGFloat.random(in:0.54...2.1)
+            dot.path=CGPath(ellipseIn:CGRect(x:-r,y:-r,width:r*2,height:r*2),transform:nil)
+            dot.fillColor=CGColor(red:0.86,green:0.94,blue:1,alpha:0.95)
+            dot.position=CGPoint(x:x+CGFloat.random(in:-9...9),y:y+CGFloat.random(in:-3...5))
+            dot.opacity=0;dot.zPosition=8
+            root.addSublayer(dot);puffs.append(dot)
+            let travel=CAKeyframeAnimation(keyPath:"position")
+            let origin=dot.position, distance=CGFloat.random(in:12...59)*toward
+            travel.values=[NSValue(point:origin),NSValue(point:CGPoint(x:origin.x+distance*0.58,y:origin.y+CGFloat.random(in:7...22))),
+                           NSValue(point:CGPoint(x:origin.x+distance,y:origin.y-40))]
+            travel.keyTimes=[0,0.32,1]
+            let fade=CAKeyframeAnimation(keyPath:"opacity")
+            fade.values=[0.92,0.74,0];fade.keyTimes=[0,0.49,1]
+            let motion=CAAnimationGroup()
+            motion.animations=[travel,fade];motion.duration=0.57
+            travel.duration=0.57;fade.duration=0.57
+            dot.add(motion,forKey:"snow-powder")
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.60) { [weak self, weak dot] in
+                guard let dot else { return };dot.removeFromSuperlayer()
+                self?.puffs.removeAll { $0 === dot }
+            }
         }
     }
 
