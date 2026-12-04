@@ -65,6 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem!
     private var timer: Timer?
     private var edges: [NSWindow] = []
+    private var fields: [NSWindow] = []
+    private var currentFields: [NSRect] = []
+    private var immersive = true
     private var currentSegments: [NSRect] = []
     private var lastLayout: Double = -1
     private var pausedForSession = false
@@ -74,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSWindow?
     private var snowButton: NSButton?
     private var snowAmount: NSSegmentedControl?
+    private var snowScope: NSSegmentedControl?
     private var musicButton: NSButton?
     private let wallpaperStore = "wallpaperSnapshots.v1"
     private let smoke = CommandLine.arguments.contains("--desktop-smoke-test")
@@ -83,7 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if defaults.object(forKey:"snow") != nil { snow=defaults.bool(forKey:"snow") }
         let saved = defaults.integer(forKey:"menuBarDensity")
         if [6,10,15].contains(saved) { density=saved }
-        if smoke { snow = true }
+        if defaults.object(forKey:"fullScreenSnow") != nil { immersive=defaults.bool(forKey:"fullScreenSnow") }
+        if smoke { snow = true; immersive=true }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         status.button?.toolTip = "Annan 雪夜桌面"
         status.button?.setAccessibilityLabel("Annan 雪夜桌面")
@@ -106,14 +111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m=NSMenu()
         m.addItem(item("打开雪夜控制面板",#selector(showControls)))
-        m.addItem(item(snow ? "暂停顶部飘雪" : "恢复顶部飘雪",#selector(toggleSnow)))
+        m.addItem(item(snow ? "暂停飘雪" : "恢复飘雪",#selector(toggleSnow)))
         m.addItem(item("切换雪量",#selector(changeDensity)))
+        m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
         return m
     }
 
     @objc private func showControls() {
         if panel == nil {
-            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:398,height:310),
+            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:398,height:365),
                            styleMask:[.titled,.closable,.miniaturizable],
                            backing:.buffered,defer:false)
             w.title="Annan 雪夜桌面"
@@ -124,24 +130,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             icon.heightAnchor.constraint(equalToConstant:76).isActive=true
             let title=NSTextField(labelWithString:"雪夜桌面")
             title.font = .systemFont(ofSize:26,weight:.semibold)
-            let subtitle=NSTextField(labelWithString:"让雪落在屏幕最顶端。")
+            let subtitle=NSTextField(labelWithString:"从屏幕顶端落下的冬雪。")
             subtitle.textColor = .secondaryLabelColor
             let copy=NSStackView(views:[title,subtitle]); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing=3
             let hero=NSStackView(views:[icon,copy]); hero.spacing=10; hero.alignment = .centerY
 
-            let toggle=NSButton(checkboxWithTitle:"顶部外沿飘雪",target:self,action:#selector(toggleSnow))
+            let toggle=NSButton(checkboxWithTitle:"开启飘雪",target:self,action:#selector(toggleSnow))
             let amounts=NSSegmentedControl(labels:["小雪","中雪","大雪"],trackingMode:.selectOne,target:self,action:#selector(pickDensity(_:)))
             amounts.setAccessibilityLabel("雪量")
             amounts.controlSize = .large
+            let scope=NSSegmentedControl(labels:["仅顶部外沿","全屏飘雪"],trackingMode:.selectOne,target:self,action:#selector(pickScope(_:)))
+            scope.setAccessibilityLabel("飘雪范围")
+            scope.controlSize = .large
+            let scopeLabel=NSTextField(labelWithString:"范围")
+            let scopeRow=NSStackView(views:[scopeLabel,scope]); scopeRow.spacing=12; scopeRow.alignment = .centerY
             let densityLabel=NSTextField(labelWithString:"雪量")
             let amountRow=NSStackView(views:[densityLabel,amounts]); amountRow.spacing=12; amountRow.alignment = .centerY
             let music=NSButton(checkboxWithTitle:"播放原创音乐",target:self,action:#selector(toggleMusic))
             let calendar=NSButton(title:"打开圣诞日历",target:self,action:#selector(openCalendar))
             let extras=NSStackView(views:[music,calendar]); extras.spacing=20; extras.alignment = .centerY
-            let hint=NSTextField(wrappingLabelWithString:"雪花不会进入应用窗口，也不会影响状态图标。关闭面板后动画继续运行。")
+            let hint=NSTextField(wrappingLabelWithString:"全屏模式避开状态图标，雪花不会拦截点击。关闭面板后动画继续运行。")
             hint.textColor = .secondaryLabelColor
             hint.maximumNumberOfLines=2
-            let stack=NSStackView(views:[hero,toggle,amountRow,extras,hint])
+            let stack=NSStackView(views:[hero,toggle,scopeRow,amountRow,extras,hint])
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing=14
             stack.translatesAutoresizingMaskIntoConstraints=false
             guard let root=w.contentView else { return }
@@ -152,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 stack.centerYAnchor.constraint(equalTo:root.centerYAnchor),
                 hint.widthAnchor.constraint(lessThanOrEqualToConstant:348)
             ])
-            panel=w; snowButton=toggle; snowAmount=amounts; musicButton=music
+            panel=w; snowButton=toggle; snowAmount=amounts; snowScope=scope; musicButton=music
             w.center()
         }
         syncPanel()
@@ -168,15 +179,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         apply()
     }
 
+    @objc private func pickScope(_ sender: NSSegmentedControl) {
+        guard sender.selectedSegment == 0 || sender.selectedSegment == 1 else { return }
+        immersive=sender.selectedSegment == 1
+        apply()
+    }
+    @objc private func toggleScope(){immersive.toggle();apply()}
+
     private func syncPanel() {
         snowButton?.state=snow ? .on : .off
         let index=density == 6 ? 0 : (density == 10 ? 1 : 2)
         snowAmount?.selectedSegment=index
         snowAmount?.isEnabled=snow
+        snowScope?.selectedSegment=immersive ? 1 : 0
+        snowScope?.isEnabled=snow
         musicButton?.state=player?.isPlaying == true ? .on : .off
     }
 
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges() }
+    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges(); removeFields() }
 
     private func removeEdges() {
         for w in edges { w.orderOut(nil) }
@@ -184,11 +204,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         currentSegments.removeAll()
     }
 
+    private func removeFields() {
+        for w in fields { w.orderOut(nil) }
+        fields.removeAll()
+        currentFields.removeAll()
+    }
+
+    private func fieldRect(on screen: NSScreen) -> NSRect {
+        // Keep the real status bar, clock and camera notch clear at all times.
+        let bounds=screen.frame
+        let reserve=max(27,screen.safeAreaInsets.top,bounds.maxY-screen.visibleFrame.maxY)
+        return CGRect(x:bounds.minX,y:bounds.minY,width:bounds.width,height:max(0,bounds.height-reserve-1))
+    }
+
+    private func updateSnowFields() {
+        let allowed=snow && immersive && !pausedForSession
+        let next=allowed ? NSScreen.screens.map(fieldRect(on:)).filter { $0.height > 40 } : []
+        guard next != currentFields else { return }
+        removeFields()
+        currentFields=next
+        for rect in next {
+            let w=TopEdgeWindow(contentRect:rect,styleMask:.borderless,backing:.buffered,defer:false)
+            w.isReleasedWhenClosed=false
+            w.isOpaque=false
+            w.backgroundColor = .clear
+            w.hasShadow=false
+            w.hidesOnDeactivate=false
+            w.ignoresMouseEvents=true
+            // Below the Dock, menus, dialogs and the optional top-edge strip.
+            w.level = .floating
+            w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
+            let view=SnowfallView(frame:CGRect(origin:.zero,size:rect.size))
+            w.contentView=view
+            w.setFrame(rect,display:true)
+            w.orderFrontRegardless()
+            view.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density)
+            fields.append(w)
+        }
+    }
+
     @objc private func layoutChanged(_ n: Notification) { updateLayout() }
-    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges() }
+    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields() }
     @objc private func sessionActivated(_ n: Notification) { pausedForSession=false; updateLayout() }
 
     private func updateLayout() {
+        updateSnowFields()
         let next = (snow && !pausedForSession) ? NSScreen.screens.flatMap(TopEdge.segments(on:)) : []
         guard next != currentSegments else { return }
         removeEdges()
@@ -215,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard snow, !pausedForSession else { return }
         let now=ProcessInfo.processInfo.systemUptime-startTime
         if now-lastLayout > 0.5 { updateLayout(); lastLayout=now }
+        for w in fields { (w.contentView as? SnowfallView)?.advance(at:now,density:density) }
         for w in edges {
             guard let canvas=w.contentView as? TopEdgeSnowView else { continue }
             canvas.frameTime=now
@@ -226,7 +287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: top-edge snow, Dock icon and menu, reopen controls, density, pause/resume, and bundled resources.") }
+            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -257,16 +318,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard NSApp.activationPolicy() == .regular,
               let url=Bundle.main.url(forResource:"WinterDesk",withExtension:"icns"),
               NSImage(contentsOf:url)?.isValid == true,
-              applicationDockMenu(NSApp)?.items.count == 3 else { finish("missing Dock integration") }
+              applicationDockMenu(NSApp)?.items.count == 4 else { finish("missing Dock integration") }
+        guard !fields.isEmpty, fields.allSatisfy({ $0.isVisible && $0.ignoresMouseEvents && currentFields.contains($0.frame) }),
+              let field=fields.first, let snowView=field.contentView as? SnowfallView
+        else { finish("full-screen field missing or intercepts input") }
+        let before=snowView.snapshot()
+        let now=ProcessInfo.processInfo.systemUptime-startTime
+        snowView.advance(at:now+0.04,density:density)
+        let after=snowView.snapshot()
+        let down=zip(before,after).filter { $0.position.y > $1.position.y }.count
+        let quarters=Set(before.map { min(3,max(0,Int($0.position.y/max(1,field.frame.height)*4))) })
+        guard before.count >= 40, quarters.count == 4, down >= before.count*9/10,
+              before.contains(where:{$0.size>10}), before.contains(where:{$0.size<5})
+        else { finish("snow does not cover the screen or fall downward in layers") }
         _ = applicationShouldHandleReopen(NSApp,hasVisibleWindows:false)
-        guard panel?.isVisible == true, let selector=snowAmount, let switcher=snowButton else { finish("Dock reopen did not show controls") }
+        guard panel?.isVisible == true, let selector=snowAmount, let switcher=snowButton, let scope=snowScope else { finish("Dock reopen did not show controls") }
+        scope.selectedSegment=0
+        pickScope(scope)
+        guard fields.isEmpty, !edges.isEmpty else { finish("top-only mode did not hide the full field") }
+        scope.selectedSegment=1
+        pickScope(scope)
+        guard !fields.isEmpty else { finish("full scope did not restore the field") }
         selector.selectedSegment=2
         pickDensity(selector)
         guard density == 15 else { finish("panel snow density not applied") }
         switcher.performClick(nil)
-        guard !snow, timer == nil, edges.isEmpty else { finish("panel toggle failed") }
+        guard !snow, timer == nil, edges.isEmpty, fields.isEmpty else { finish("panel toggle failed") }
         switcher.performClick(nil)
-        guard snow, !edges.isEmpty else { finish("panel resume failed") }
+        guard snow, !edges.isEmpty, !fields.isEmpty else { finish("panel resume failed") }
         panel?.orderOut(nil)
         for name in artNames {
             guard let url = Bundle.main.url(forResource:name,withExtension:"jpg"), NSImage(contentsOf:url)?.isValid == true
@@ -285,12 +364,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !smoke {
             defaults.set(snow,forKey:"snow")
             defaults.set(density,forKey:"menuBarDensity")
+            defaults.set(immersive,forKey:"fullScreenSnow")
         }
         if snow {
             updateLayout()
             if timer == nil {
-                let t=Timer(timeInterval:1.0/16.0,target:self,selector:#selector(tick(_:)),userInfo:nil,repeats:true)
-                t.tolerance=0.012
+                let t=Timer(timeInterval:1.0/30.0,target:self,selector:#selector(tick(_:)),userInfo:nil,repeats:true)
+                t.tolerance=0.004
                 RunLoop.main.add(t,forMode:.common)
                 timer=t
             }
@@ -298,12 +378,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             timer?.invalidate()
             timer=nil
             removeEdges()
+            removeFields()
         }
         let m=NSMenu()
         let title=NSMenuItem(title:"Annan 雪夜桌面",action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
         m.addItem(item("打开控制面板",#selector(showControls)))
-        m.addItem(item("顶部外沿飘雪",#selector(toggleSnow),state:snow))
+        m.addItem(item("开启飘雪",#selector(toggleSnow),state:snow))
+        m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
         m.addItem(item("切换雪量：\(density == 6 ? "小雪" : density == 10 ? "中雪" : "大雪")",#selector(changeDensity)))
         m.addItem(.separator())
         for (i,name) in artLabels.enumerated() {

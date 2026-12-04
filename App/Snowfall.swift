@@ -1,0 +1,119 @@
+import AppKit
+import QuartzCore
+
+// Layer-backed sprites keep the animation independent of the content behind it.
+final class SnowfallView: NSView {
+    private struct Grain {
+        let layer: CALayer
+        var x: CGFloat
+        var y: CGFloat
+        let speed: CGFloat
+        let phase: CGFloat
+        let sway: CGFloat
+        let spin: CGFloat
+        let opacity: Float
+    }
+
+    private var grains: [Grain] = []
+    private var previous: Double?
+    private var elapsed: CGFloat = 0
+    private var appliedDensity = 0
+    override var isOpaque: Bool { false }
+
+    override init(frame: NSRect) {
+        super.init(frame:frame)
+        wantsLayer=true
+        layer?.masksToBounds=true
+    }
+    required init?(coder: NSCoder) { super.init(coder:coder) }
+
+    private static let sprites = (0...2).map { style -> CGImage? in
+        let n = 48
+        guard let ctx=CGContext(data:nil,width:n,height:n,bitsPerComponent:8,bytesPerRow:n*4,
+            space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let center=CGPoint(x:24,y:24)
+        ctx.setShadow(offset:CGSize(width:0,height:-1),blur:3.0,color:CGColor(gray:0.05,alpha:0.54))
+        if style != 2 {
+            let inset:CGFloat=style == 0 ? 13 : 10
+            ctx.setFillColor(CGColor(gray:1,alpha:1))
+            ctx.fillEllipse(in:CGRect(x:inset,y:inset,width:48-inset*2,height:48-inset*2))
+        } else {
+            ctx.setStrokeColor(CGColor(red:0.94,green:0.98,blue:1,alpha:1))
+            ctx.setLineWidth(4.0)
+            ctx.setLineCap(.round)
+            for i in 0..<6 {
+                let a=Double(i)*Double.pi/3
+                func p(_ r:CGFloat,_ angle:Double) -> CGPoint { CGPoint(x:center.x+r*cos(angle),y:center.y+r*sin(angle)) }
+                ctx.move(to:center);ctx.addLine(to:p(16,a))
+                for sign in [-1.0,1.0] {
+                    ctx.move(to:p(9,a));ctx.addLine(to:p(14,a+sign*0.38))
+                }
+            }
+            ctx.strokePath()
+            ctx.setShadow(offset:.zero,blur:0,color:nil)
+            ctx.setFillColor(CGColor(gray:1,alpha:1))
+            ctx.fillEllipse(in:CGRect(x:20,y:20,width:8,height:8))
+        }
+        return ctx.makeImage()
+    }
+
+    func advance(at time: Double, density: Int) {
+        guard let root=layer, bounds.width > 20, bounds.height > 20 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if density != appliedDensity {
+            let target=min(1000,max(40,Int(bounds.width*bounds.height/6200*CGFloat(density)/10)))
+            // Seed the whole height on first display; all subsequent flakes enter at the top.
+            let fill = grains.isEmpty
+            while grains.count < target {
+                let roll=Int.random(in:0..<100)
+                let kind=grains.count < 3 ? grains.count : (roll < 52 ? 0 : (roll < 91 ? 1 : 2))
+                let speed:CGFloat = kind == 0 ? .random(in:26...52) : (kind == 1 ? .random(in:44...86) : .random(in:65...110))
+                let size:CGFloat = kind == 0 ? .random(in:2.3...4.9) : (kind == 1 ? .random(in:4.7...8.4) : .random(in:10.5...16.0))
+                let opacity: Float = kind == 0 ? .random(in:0.23...0.54) : (kind == 1 ? .random(in:0.56...0.87) : .random(in:0.68...0.95))
+                let sprite=CALayer()
+                sprite.bounds=CGRect(x:0,y:0,width:size,height:size)
+                sprite.contents=Self.sprites[kind]
+                sprite.contentsGravity = .resizeAspect
+                sprite.contentsScale=2
+                let phase=CGFloat.random(in:0...6.28)
+                let y:CGFloat
+                if fill {
+                    let fraction=(CGFloat(grains.count)+CGFloat.random(in:0..<1))/CGFloat(target)
+                    y=fraction*bounds.height
+                } else { y=bounds.height+size+CGFloat.random(in:0...90) }
+                let x=CGFloat.random(in:0...bounds.width)
+                sprite.position=CGPoint(x:x,y:y)
+                root.addSublayer(sprite)
+                grains.append(Grain(layer:sprite,x:x,y:y,speed:speed,phase:phase,
+                                    sway:.random(in:4...25),spin:kind == 2 ? .random(in:-0.64...0.64) : 0,opacity:opacity))
+            }
+            while grains.count > target { grains.removeLast().layer.removeFromSuperlayer() }
+            appliedDensity=density
+        }
+        let dt=CGFloat(max(0,min(0.08,previous.map{time-$0} ?? 0)))
+        previous=time
+        elapsed+=dt
+        let wind=12*sin(elapsed*0.34)+5*sin(elapsed*0.91+0.4)
+        for i in grains.indices {
+            var s=grains[i]
+            s.x+=(wind+s.sway*sin(elapsed*0.94+s.phase))*dt
+            s.y-=s.speed*dt
+            if s.y < -10 {
+                s.y=bounds.height+10+CGFloat.random(in:0...50)
+                s.x = .random(in:-9...bounds.width+9)
+            }
+            if s.x < -14 { s.x=bounds.width+13 }
+            if s.x > bounds.width+14 { s.x = -13 }
+            s.layer.position=CGPoint(x:s.x,y:s.y)
+            s.layer.opacity=s.opacity
+            if s.spin != 0 { s.layer.setAffineTransform(CGAffineTransform(rotationAngle:s.phase+s.spin*elapsed)) }
+            grains[i]=s
+        }
+    }
+
+    func snapshot() -> [(position: CGPoint, size: CGFloat)] {
+        grains.map { ($0.layer.position,$0.layer.bounds.width) }
+    }
+}
