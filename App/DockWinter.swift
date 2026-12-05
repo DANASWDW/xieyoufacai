@@ -731,17 +731,30 @@ final class DockWinterView: NSView {
         let ridge: CGFloat
     }
 
+    private static func sceneryFootprints(width: CGFloat, centers: [CGFloat], houseScale: CGFloat,
+                                          building: CGFloat, mailbox: CGFloat, tree: CGFloat, snowman: CGFloat)
+        -> [(CGFloat,CGFloat)] {
+        var result: [(CGFloat,CGFloat)] = []
+        for (index,x) in centers.enumerated() {
+            let scale = index==3 ? shopScale(houseScale) : houseScale
+            result.append((x,building*scale))
+        }
+        let houseUnit: CGFloat = min(1,max(0.31,width/1050))
+        result.append((mailboxCenter(width:width),mailbox*houseUnit))
+        for home in DockCommerce.homes(width:width) { result.append((home.x,14*houseUnit)) }
+        for fir in festiveTrees(width:width) { result.append((fir.x,tree*fir.scale)) }
+        for figure in festiveSnowmen(width:width) { result.append((figure.x,snowman*figure.scale)) }
+        return result
+    }
+
     static func sceneryPeaks(width: CGFloat) -> [SnowPeak] {
         guard width>200 else { return [] }
         let span=width-2*trafficInset
         let centers=buildingCenters(left:trafficInset,span:span)
         let scale=min(1,max(0.36,span/1250))
         let houseScale=min(0.90,max(0.32,span*0.09/67))
-        let occupied=centers.enumerated().map { ($0.element,31*($0.offset==3 ? shopScale(houseScale) : houseScale)) }
-                   + [(mailboxCenter(width:width),13*min(1,max(0.31,width/1050)))]
-                   + DockCommerce.homes(width:width).map { ($0.x,14*min(1,max(0.31,width/1050))) }
-                   + festiveTrees(width:width).map { ($0.x,15*$0.scale) }
-                   + festiveSnowmen(width:width).map { ($0.x,14*$0.scale) }
+        let occupied = Self.sceneryFootprints(width:width,centers:centers,houseScale:houseScale,
+                                             building:31,mailbox:13,tree:15,snowman:14)
         var clear=[CGFloat(43)...(width-43)]
         for (center,radius) in occupied {
             let left=center-radius-3, right=center+radius+3
@@ -811,12 +824,10 @@ final class DockWinterView: NSView {
         let unit=min(1,max(0.48,span/1040))
         let buildingScale=min(0.90,max(0.32,span*0.09/67))
         let centers=buildingCenters(left:trafficInset,span:span)
-        let fixedScenery=centers.enumerated().map { ($0.element,32*($0.offset==3 ? shopScale(buildingScale) : buildingScale)) }
-            + [(mailboxCenter(width:width),15*min(1,max(0.31,width/1050)))]
-            + DockCommerce.homes(width:width).map { ($0.x,14*min(1,max(0.31,width/1050))) }
-            + festiveTrees(width:width).map { ($0.x,16*$0.scale) }
-            + festiveSnowmen(width:width).map { ($0.x,15*$0.scale) }
-        let blocked=fixedScenery+peaks.map { ($0.x,$0.width*0.44) }
+        let fixedScenery = Self.sceneryFootprints(width:width,centers:centers,houseScale:buildingScale,
+                                                 building:32,mailbox:15,tree:16,snowman:15)
+        var blocked = fixedScenery
+        for peak in peaks { blocked.append((peak.x,peak.width*0.44)) }
         let design:[(ReefKind,CGFloat,CGFloat)] = [
             (.staghorn,0.075,0.79),(.scallop,0.116,0.66),(.roundedRock,0.184,0.79),
             (.seaFan,0.285,0.86),(.conch,0.326,0.73),(.brain,0.415,0.82),
@@ -834,11 +845,19 @@ final class DockWinterView: NSView {
             for step in 0...max(0,limit) {
                 let delta=CGFloat(step)
                 let options=step==0 ? [target] : (i%2==0 ? [target-delta,target+delta] : [target+delta,target-delta])
-                chosen=options.first { x in
-                    x-radius>left && x+radius<right &&
-                    (!kind.tall || !(width*0.45..<width*0.55).contains(x)) &&
-                    blocked.allSatisfy({ abs(x-$0.0)>radius+$0.1+2 }) &&
-                    patches.allSatisfy({ abs(x-$0.x)>radius+$0.radius+2.8 })
+                for x in options {
+                    if x-radius<=left || x+radius>=right { continue }
+                    let central = x>=width*0.45 && x<width*0.55
+                    if kind.tall && central { continue }
+                    var occluded = false
+                    for (center, footprint) in blocked {
+                        if abs(x-center)<=radius+footprint+2 { occluded=true; break }
+                    }
+                    if occluded { continue }
+                    for patch in patches {
+                        if abs(x-patch.x)<=radius+patch.radius+2.8 { occluded=true; break }
+                    }
+                    if !occluded { chosen=x; break }
                 }
                 if chosen != nil { break }
             }
