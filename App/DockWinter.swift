@@ -646,10 +646,7 @@ final class DockWinterView: NSView {
             box(-7.0,8,14,3,0.8,c(0xb77550))
             pose(0,11,0.42,0.42) { miniatureBurger() }
             box(-18.5,30,37,7,2,c(0x62352e))
-            let title="蟹堡王" as NSString
-            let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:5.2,weight:.heavy),.foregroundColor:snow]
-            let nameWidth=title.size(withAttributes:attrs).width
-            title.draw(at:CGPoint(x:-nameWidth/2,y:30.4),withAttributes:attrs)
+            drawLettering(DockLettering.restaurantPath, color: snow, width: 0.47)
         case .bucket:
             path([(-22,39),(-24,47),(-20,55),(-12,58),(11,58),(19,55),(24,47),(23,39)],ink,4)
             path([(-22,39),(-23,47),(-20,54),(-12,57),(11,57),(19,54),(23,47),(23,39)],c(0x9bb8ca),2)
@@ -1938,11 +1935,7 @@ final class DockWinterView: NSView {
         oval(-6.8,-4,12,10,pale.withAlphaComponent(0.66))
         line([CGPoint(x:-5,y:7.0),CGPoint(x:5,y:7.0)],ink,1.7)
         line([CGPoint(x:-4.3,y:7.25),CGPoint(x:4.6,y:7.25)],pale,0.85)
-        let mark="$" as NSString
-        let attrs:[NSAttributedString.Key:Any]=[.font:NSFont.monospacedSystemFont(ofSize:12,weight:.heavy),
-                                                .foregroundColor:NSColor(srgbRed:0.34,green:0.18,blue:0.08,alpha:1)]
-        let label=mark.size(withAttributes:attrs)
-        mark.draw(at:CGPoint(x:-label.width/2,y:-8.7),withAttributes:attrs)
+        drawLettering(DockLettering.currencyPath, color: NSColor(srgbRed:0.34,green:0.18,blue:0.08,alpha:1), width: 1.25)
         for i in 0..<4 {
             let v=CGFloat(i)
             let a=time*0.55+v*1.57,x=cos(a)*(15+v*0.8),y=sin(a)*(13+v)
@@ -1952,6 +1945,18 @@ final class DockWinterView: NSView {
                   CGPoint(x:x+r,y:y),CGPoint(x:x+0.38,y:y-0.43),
                   CGPoint(x:x,y:y-r),CGPoint(x:x-0.35,y:y-0.43)],pale)
         }
+    }
+
+    private func drawLettering(_ path: CGPath, color: NSColor, width: CGFloat) {
+        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        g.saveGState()
+        g.setStrokeColor(color.cgColor)
+        g.setLineWidth(width)
+        g.setLineCap(.round)
+        g.setLineJoin(.round)
+        g.addPath(path)
+        g.strokePath()
+        g.restoreGState()
     }
 
     private func miniatureBurger(bite: Bool=false) {

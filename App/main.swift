@@ -61,7 +61,7 @@ private final class TopEdgeSnowView: NSView {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var status: NSStatusItem!
-    private var timer: Timer?
+    private let driver = SceneDriver()
     private var edges: [NSWindow] = []
     private var fields: [NSWindow] = []
     private var currentFields: [NSRect] = []
@@ -69,12 +69,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var currentFrostFields: [NSRect] = []
     private var protectedWindows: [CGRect] = []
     private var sceneWindows: [WindowLedges.Window] = []
-    private var lastProtection: Double = -1
+    private var protectionCadence = SceneCadence(interval: WindowLedges.refreshInterval)
     private var immersive = true
     private var videoScene = false
     private var dockWinter = true
     private var dockStage: NSWindow?
-    private var dockCheckedAt: Double = -1
+    private var dockCadence = SceneCadence(interval: 1.15)
+    private var dockFrame = DockFrameTracker()
     private var lightsMode = 1
     private var sweepTool = 0
     private var selectedWind = 0
@@ -85,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var demoPanelID: UInt32?
     private let launchScene = CommandLine.arguments.contains("--video-scene")
     private var currentSegments: [NSRect] = []
-    private var lastLayout: Double = -1
+    private var layoutCadence = SceneCadence(interval: 0.5)
     private var pausedForSession = false
     private var snow = true
     private var density = 150
@@ -99,13 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var musicButton: NSButton?
     private let smoke = CommandLine.arguments.contains("--desktop-smoke-test")
     private let startTime = ProcessInfo.processInfo.systemUptime
-    private let appName = Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? "蟹You發財💰"
+    private let appName = Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? ProjectRuntime.displayName
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        if let url=Bundle.main.url(forResource:"KrabsCash",withExtension:"icns"),
-           let icon=NSImage(contentsOf:url) {
-            NSApp.applicationIconImage=icon
-        }
         if defaults.object(forKey:"snow") != nil { snow=defaults.bool(forKey:"snow") }
         let saved = defaults.integer(forKey:"menuBarDensity")
         switch saved {
@@ -137,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace.addObserver(self,selector:#selector(sessionActivated(_:)),name:NSWorkspace.sessionDidBecomeActiveNotification,object:nil)
         apply()
         if smoke { runTopEdgeSmokeTest() }
-        else {
+        else if launchScene || !CommandLine.arguments.contains("--start-quietly") {
             showControls()
             if launchScene, let n=panel?.windowNumber, n>0 { demoPanelID=UInt32(n) }
         }
@@ -288,7 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         musicButton?.state=player?.isPlaying == true ? .on : .off
     }
 
-    func applicationWillTerminate(_ n: Notification) { timer?.invalidate(); removeEdges(); removeFields(); removeDockStage() }
+    func applicationWillTerminate(_ n: Notification) { driver.setRunning(false); removeEdges(); removeFields(); removeDockStage() }
 
     private func removeEdges() {
         for w in edges { w.orderOut(nil) }
@@ -305,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         currentFrostFields.removeAll()
         protectedWindows.removeAll()
         sceneWindows.removeAll()
-        lastProtection = -1
+        protectionCadence.reset()
     }
 
     private func fieldRect(on screen: NSScreen) -> NSRect {
@@ -358,8 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshAirborneProtection(at now: Double, force: Bool=false) {
-        guard force || now-lastProtection>=WindowLedges.refreshInterval else { return }
-        lastProtection=now
+        guard protectionCadence.take(at: now, force: force) else { return }
         sceneWindows=WindowLedges.screenWindows(in:.zero,testWindow:demoPanelID)
         protectedWindows=sceneWindows.map(\.rect)
         for w in fields { (w.contentView as? SnowfallView)?.protectWindows(protectedWindows,frame:w.frame) }
@@ -376,22 +372,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (w.contentView as? SnowfallView)?.frost?.update(at:now,frame:w.frame,force:true,desktopWindows:sceneWindows)
         }
     }
-    @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields(); removeDockStage() }
-    @objc private func sessionActivated(_ n: Notification) { pausedForSession=false; updateLayout() }
+    @objc private func sessionInactivated(_ n: Notification) {
+        pausedForSession = true
+        reconcileScene()
+    }
 
-    private func removeDockStage() { dockStage?.orderOut(nil);dockStage=nil }
+    @objc private func sessionActivated(_ n: Notification) {
+        pausedForSession = false
+        reconcileScene()
+    }
+
+    private func removeDockStage() {
+        dockStage?.orderOut(nil)
+        dockStage = nil
+        dockFrame.reset()
+        dockCadence.reset()
+    }
 
     private func updateDockStage() {
-        guard snow, dockWinter, !pausedForSession, let frame=DockWinterLayout.frame() else {
-            removeDockStage();return
+        guard snow, dockWinter, !pausedForSession else {
+            removeDockStage()
+            return
         }
+        guard let frame = dockFrame.accept(DockWinterLayout.frame()) else { return }
         if let w=dockStage {
-            if w.frame != frame { w.setFrame(frame,display:true) }
+            if w.frame != frame { w.setFrame(frame,display:true,animate:false) }
             return
         }
         let w=TopEdgeWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
         w.isReleasedWhenClosed=false;w.isOpaque=false;w.backgroundColor = .clear
         w.hasShadow=false;w.hidesOnDeactivate=false;w.ignoresMouseEvents=true
+        w.animationBehavior = .none
         w.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.floatingWindow))+1)
         w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
         let view=DockWinterView(frame:CGRect(origin:.zero,size:frame.size))
@@ -426,11 +437,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func tick(_ t: Timer) {
+    private func tick() {
         guard snow, !pausedForSession else { return }
         let now=ProcessInfo.processInfo.systemUptime-startTime
-        if now-lastLayout > 0.5 { updateLayout(); lastLayout=now }
-        if now-dockCheckedAt>1.15 { updateDockStage();dockCheckedAt=now }
+        if layoutCadence.take(at: now) { updateLayout() }
+        if dockWinter && dockCadence.take(at: now) { updateDockStage() }
         if immersive || dockWinter || videoScene { refreshAirborneProtection(at:now) }
         let pointer = sweepTool>0 ? NSEvent.mouseLocation : nil
         let previous=lastPointer
@@ -1224,15 +1235,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   (0..<a.pixelsHigh).contains(where: { y in (a.colorAt(x:x,y:y)?.alphaComponent ?? 0) > 0.2 })
               }) else { finish("edge snow frames not rendered") }
         toggleSnow()
-        guard timer == nil, edges.isEmpty, status.button?.image != nil else { finish("pause did not clear edge") }
+        guard !driver.isRunning, edges.isEmpty, status.button?.image != nil else { finish("pause did not clear edge") }
         toggleSnow()
-        guard timer?.isValid == true, !edges.isEmpty else { finish("resume did not restore edge") }
+        guard driver.isRunning, !edges.isEmpty else { finish("resume did not restore edge") }
         guard Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String == "蟹You發財💰",
               status.menu?.items.first?.title == appName,
               status.button?.toolTip == appName,
               Bundle.main.object(forInfoDictionaryKey:"CFBundleName") as? String == appName,
-              Bundle.main.bundleIdentifier == "org.annan.winterdesk",
-              NSApp.activationPolicy() == .regular,
+              Bundle.main.bundleIdentifier == ProjectRuntime.bundleID,
+              NSApp.activationPolicy() == .accessory,
               let url=Bundle.main.url(forResource:"KrabsCash",withExtension:"icns"),
               NSImage(contentsOf:url)?.isValid == true,
               applicationDockMenu(NSApp)?.items.count == 6 else { finish("missing Dock integration") }
@@ -1273,7 +1284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = amount(1)
         guard density==150 else { finish("default snow density incorrect") }
         switcher.performClick(nil)
-        guard !snow, timer == nil, edges.isEmpty, fields.isEmpty, dockStage==nil else { finish("panel toggle failed") }
+        guard !snow, !driver.isRunning, edges.isEmpty, fields.isEmpty, dockStage==nil else { finish("panel toggle failed") }
         switcher.performClick(nil)
         guard snow, !edges.isEmpty, !fields.isEmpty else { finish("panel resume failed") }
         toggleVideoScene()
@@ -1351,6 +1362,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m=NSMenuItem(title:title,action:sel,keyEquivalent:"")
         m.target=self; m.state=state ? .on : .off; return m
     }
+    private func reconcileScene() {
+        let running = snow && !pausedForSession
+        if !running {
+            driver.setRunning(false)
+            lastPointer = nil
+            layoutCadence.reset()
+            removeEdges()
+            removeFields()
+            removeDockStage()
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime - startTime
+        _ = layoutCadence.take(at: now, force: true)
+        updateLayout()
+        if !dockWinter || dockCadence.take(at: now) { updateDockStage() }
+        driver.setRunning(true) { [weak self] in self?.tick() }
+    }
+
     private func apply() {
         if !smoke {
             defaults.set(snow,forKey:"snow")
@@ -1362,21 +1391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             defaults.set(selectedWind,forKey:"selectedWind")
             defaults.set(dockWinter,forKey:"dockWinter")
         }
-        updateDockStage()
-        if snow {
-            updateLayout()
-            if timer == nil {
-                let t=Timer(timeInterval:1.0/30.0,target:self,selector:#selector(tick(_:)),userInfo:nil,repeats:true)
-                t.tolerance=0.004
-                RunLoop.main.add(t,forMode:.common)
-                timer=t
-            }
-        } else {
-            timer?.invalidate()
-            timer=nil
-            removeEdges()
-            removeFields()
-        }
+        reconcileScene()
         let m=NSMenu()
         let title=NSMenuItem(title:appName,action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
@@ -1458,8 +1473,21 @@ final class DoorController:NSObject {
     }
 }
 
-let app=NSApplication.shared
-let appController=AppDelegate()
-app.delegate=appController
-app.setActivationPolicy(.regular)
-app.run()
+let isSmokeTest = CommandLine.arguments.contains("--desktop-smoke-test")
+let projectSession: ProjectSession?
+if isSmokeTest {
+    projectSession = nil
+} else {
+    switch ProjectSession.claim() {
+    case .acquired(let session): projectSession = session
+    case .running: exit(0)
+    case .unavailable(let reason):
+        fputs("Unable to start the project session (errno \(reason)).\n", stderr)
+        exit(1)
+    }
+}
+let app = NSApplication.shared
+let appController = AppDelegate()
+app.delegate = appController
+app.setActivationPolicy(isSmokeTest ? .accessory : .regular)
+withExtendedLifetime(projectSession) { app.run() }

@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
-const f=fs.readFileSync(new URL('../nanoerDong-Preview.html','file://'+__filename),'utf8');
+const f=fs.readFileSync(new URL('../xieyoufacai-preview.html','file://'+__filename),'utf8');
 const script=f.match(/<script>([\s\S]*?)<\/script>/)[1];
 const stage={left:0,top:0,width:680,height:450};
 const box={left:43,top:85,width:310,height:250};

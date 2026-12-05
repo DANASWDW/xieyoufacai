@@ -21,6 +21,7 @@ jobs:
           node-version: "22"
       - run: ./build-mac.sh
       - run: xcrun swiftc App/Season.swift Tests/SeasonSpec.swift -o /tmp/winterdesk-season && /tmp/winterdesk-season
+      - run: xcrun swiftc App/ProjectRuntime.swift Tests/ProjectRuntimeSpec.swift -o /tmp/xieyoufacai-runtime && /tmp/xieyoufacai-runtime
       - run: node --test Tests/core.test.cjs && node Tests/preview-smoke.cjs
       - name: Package verified build
         shell: bash
@@ -73,6 +74,6 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             verify_existing_release
           elif ! gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "蟹You發財💰 $TAG" --notes "macOS build from this tag. Ad hoc signed, not Apple notarized. Source and local build instructions are in the repository."; then
+              --title "蟹You發財💰 $TAG" --notes "适用于安装包文件名标明的 Mac 芯片架构（arm64 为 Apple 芯片）。安装包未经 Apple 公证；源码及本地构建说明见仓库 README。"; then
             verify_existing_release
           fi
