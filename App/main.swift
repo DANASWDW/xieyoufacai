@@ -102,7 +102,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let startTime = ProcessInfo.processInfo.systemUptime
     private let appName = Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? ProjectRuntime.displayName
 
+    private var language = ProjectLocale.preferred(Locale.preferredLanguages)
+    private var fontFamily: String?
+    private func tr(_ en: String,_ hant: String,_ hans: String) -> String {
+        language.text(en,hant,hans)
+    }
+    private var densities: [String] { [tr("Light","小雪","小雪"),tr("Medium","中雪","中雪"),tr("Heavy","大雪","大雪")] }
+    private var tools: [String] { [tr("Off","關閉","关闭"),tr("Mitten","手套","手套"),tr("Shovel","雪鏟","雪铲")] }
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        if let saved=defaults.string(forKey:"projectLanguage"),let choice=ProjectLocale(rawValue:saved) { language=choice }
+        fontFamily=defaults.string(forKey:"projectFontFamily")
         if defaults.object(forKey:"snow") != nil { snow=defaults.bool(forKey:"snow") }
         let saved = defaults.integer(forKey:"menuBarDensity")
         switch saved {
@@ -147,18 +157,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let m=NSMenu()
-        m.addItem(item("打开雪夜控制面板",#selector(showControls)))
-        m.addItem(item(snow ? "暂停飘雪" : "恢复飘雪",#selector(toggleSnow)))
-        m.addItem(item("切换雪量",#selector(changeDensity)))
-        m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
-        m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
-        m.addItem(item("Dock 冬景：雪屋、推雪车、雪橇",#selector(toggleDockWinter),state:dockWinter))
+        m.addItem(item(tr("Open Controls","開啟控制面板","打开雪夜控制面板"),#selector(showControls)))
+        m.addItem(item(snow ? tr("Pause Snow","暫停飄雪","暂停飘雪") : tr("Resume Snow","恢復飄雪","恢复飘雪"),#selector(toggleSnow)))
+        m.addItem(item(tr("Snow Amount","切換雪量","切换雪量"),#selector(changeDensity)))
+        m.addItem(item(tr("Desktop Snow","全螢幕飄雪","全屏飘雪"),#selector(toggleScope),state:immersive))
+        m.addItem(item(tr("Window Ledge Snow and Snowmen","窗沿積雪與雪人","窗沿积雪与雪人"),#selector(toggleVideoScene),state:videoScene))
+        m.addItem(item(tr("Dock Winter Scene","Dock 冬景：雪屋、推雪車、雪橇","Dock 冬景：雪屋、推雪车、雪橇"),#selector(toggleDockWinter),state:dockWinter))
         return m
     }
 
     @objc private func showControls() {
         if panel == nil {
-            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:440,height:530),
+            let w=NSWindow(contentRect:CGRect(x:0,y:0,width:485,height:620),
                            styleMask:[.titled,.closable,.miniaturizable],
                            backing:.buffered,defer:false)
             w.title=appName
@@ -169,39 +179,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             icon.heightAnchor.constraint(equalToConstant:76).isActive=true
             let title=NSTextField(labelWithString:appName)
             title.font = .systemFont(ofSize:26,weight:.semibold)
-            let subtitle=NSTextField(labelWithString:"从屏幕顶端落下的冬雪。")
+            let subtitle=NSTextField(labelWithString:tr("Winter snow falling from the top of your screen.","從螢幕頂端落下的冬雪。","从屏幕顶端落下的冬雪。"))
             subtitle.textColor = .secondaryLabelColor
             let copy=NSStackView(views:[title,subtitle]); copy.orientation = .vertical; copy.alignment = .leading; copy.spacing=3
             let hero=NSStackView(views:[icon,copy]); hero.spacing=10; hero.alignment = .centerY
 
-            let dockBox=NSButton(checkboxWithTitle:"Dock 冬景：雪屋、推雪车、雪橇",target:self,action:#selector(toggleDockWinter))
-            let scene=NSButton(checkboxWithTitle:"窗沿积雪与雪人",target:self,action:#selector(toggleVideoScene))
-            let toggle=NSButton(checkboxWithTitle:"开启飘雪",target:self,action:#selector(toggleSnow))
-            let amounts=NSSegmentedControl(labels:["小雪","中雪","大雪"],trackingMode:.selectOne,target:self,action:#selector(pickDensity(_:)))
-            amounts.setAccessibilityLabel("雪量")
+            let dockBox=NSButton(checkboxWithTitle:tr("Dock Winter Scene","Dock 冬景：雪屋、推雪車、雪橇","Dock 冬景：雪屋、推雪车、雪橇"),target:self,action:#selector(toggleDockWinter))
+            let scene=NSButton(checkboxWithTitle:tr("Window Ledge Snow and Snowmen","窗沿積雪與雪人","窗沿积雪与雪人"),target:self,action:#selector(toggleVideoScene))
+            let toggle=NSButton(checkboxWithTitle:tr("Enable Snow","開啟飄雪","开启飘雪"),target:self,action:#selector(toggleSnow))
+            let amounts=NSSegmentedControl(labels:densities,trackingMode:.selectOne,target:self,action:#selector(pickDensity(_:)))
+            amounts.setAccessibilityLabel(tr("Snow Amount","雪量","雪量"))
             amounts.controlSize = .large
-            let scope=NSSegmentedControl(labels:["仅顶部外沿","全屏飘雪"],trackingMode:.selectOne,target:self,action:#selector(pickScope(_:)))
-            scope.setAccessibilityLabel("飘雪范围")
+            let scope=NSSegmentedControl(labels:[tr("Top Edge Only","僅頂部外沿","仅顶部外沿"),tr("Desktop Snow","全螢幕飄雪","全屏飘雪")],trackingMode:.selectOne,target:self,action:#selector(pickScope(_:)))
+            scope.setAccessibilityLabel(tr("Snow Coverage","飄雪範圍","飘雪范围"))
             scope.controlSize = .large
-            let scopeLabel=NSTextField(labelWithString:"范围")
+            let scopeLabel=NSTextField(labelWithString:tr("Coverage","範圍","范围"))
             let scopeRow=NSStackView(views:[scopeLabel,scope]); scopeRow.spacing=12; scopeRow.alignment = .centerY
-            let densityLabel=NSTextField(labelWithString:"雪量")
+            let densityLabel=NSTextField(labelWithString:tr("Snow Amount","雪量","雪量"))
             let amountRow=NSStackView(views:[densityLabel,amounts]); amountRow.spacing=12; amountRow.alignment = .centerY
-            let tools=NSSegmentedControl(labels:["关闭","手套","雪铲"],trackingMode:.selectOne,target:self,action:#selector(pickTool(_:)))
-            tools.setAccessibilityLabel("扫雪工具")
-            let toolRow=NSStackView(views:[NSTextField(labelWithString:"扫雪"),tools]);toolRow.spacing=12;toolRow.alignment = .centerY
-            let winds=NSSegmentedControl(labels:["←←","←","静","→","→→"],trackingMode:.selectOne,target:self,action:#selector(pickWind(_:)))
-            winds.setAccessibilityLabel("风向和风力")
-            let windRow=NSStackView(views:[NSTextField(labelWithString:"风向"),winds]);windRow.spacing=12;windRow.alignment = .centerY
-            let music=NSButton(checkboxWithTitle:"播放原创音乐",target:self,action:#selector(toggleMusic))
-            let calendar=NSButton(title:"打开圣诞日历",target:self,action:#selector(openCalendar))
+            let tools=NSSegmentedControl(labels:self.tools,trackingMode:.selectOne,target:self,action:#selector(pickTool(_:)))
+            tools.setAccessibilityLabel(tr("Snow Tools","清雪工具","扫雪工具"))
+            let toolRow=NSStackView(views:[NSTextField(labelWithString:tr("Tools","清雪","扫雪")),tools]);toolRow.spacing=12;toolRow.alignment = .centerY
+            let winds=NSSegmentedControl(labels:["←←","←",tr("Still","靜","静"),"→","→→"],trackingMode:.selectOne,target:self,action:#selector(pickWind(_:)))
+            winds.setAccessibilityLabel(tr("Wind Direction and Strength","風向與風力","风向和风力"))
+            let windRow=NSStackView(views:[NSTextField(labelWithString:tr("Wind","風向","风向")),winds]);windRow.spacing=12;windRow.alignment = .centerY
+            let music=NSButton(checkboxWithTitle:tr("Play Original Music","播放原創音樂","播放原创音乐"),target:self,action:#selector(toggleMusic))
+            let calendar=NSButton(title:tr("Open Advent Calendar","開啟聖誕日曆","打开圣诞日历"),target:self,action:#selector(openCalendar))
             let extras=NSStackView(views:[music,calendar]); extras.spacing=20; extras.alignment = .centerY
-            let hint=NSTextField(wrappingLabelWithString:"选手套或雪铲后，把鼠标沿窗沿或 Dock 上的雪堆划过。不需要按住鼠标，也不会拦截点击。")
+            let hint=NSTextField(wrappingLabelWithString:tr("Select the mitten or shovel, then move across the snow on a ledge or the Dock. No clicking needed.","選擇手套或雪鏟，再將滑鼠移過窗沿或 Dock 上的積雪，不必按住滑鼠。","选手套或雪铲后，把鼠标沿窗沿或 Dock 上的雪堆划过。不需要按住鼠标，也不会拦截点击。"))
             hint.textColor = .secondaryLabelColor
             hint.maximumNumberOfLines=2
-            let stack=NSStackView(views:[hero,dockBox,scene,toggle,scopeRow,amountRow,toolRow,windRow,extras,hint])
+            let languagePicker=NSPopUpButton(frame:.zero,pullsDown:false)
+            languagePicker.addItems(withTitles:ProjectLocale.allCases.map(\.nativeName))
+            languagePicker.selectItem(at:ProjectLocale.allCases.firstIndex(of:language) ?? 0)
+            languagePicker.target=self
+            languagePicker.action=#selector(pickLanguage(_:))
+            languagePicker.setAccessibilityLabel(tr("Language","語言","语言"))
+            let languageRow=NSStackView(views:[NSTextField(labelWithString:tr("🌐 Language","🌐 語言","🌐 语言")),languagePicker])
+            languageRow.spacing=12
+            let fontButton=NSButton(title:tr("Choose Font…","選擇字體…","选择字体…"),target:self,action:#selector(chooseFont))
+            let resetFont=NSButton(title:tr("System Font","系統字體","系统字体"),target:self,action:#selector(useSystemFont))
+            let fontRow=NSStackView(views:[fontButton,resetFont])
+            fontRow.spacing=12
+            let stack=NSStackView(views:[hero,languageRow,fontRow,dockBox,scene,toggle,scopeRow,amountRow,toolRow,windRow,extras,hint])
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing=14
             stack.translatesAutoresizingMaskIntoConstraints=false
+            applyPanelFont(to:stack)
             guard let root=w.contentView else { return }
             root.addSubview(stack)
             NSLayoutConstraint.activate([
@@ -217,6 +240,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps:true)
         panel?.deminiaturize(nil)
         panel?.makeKeyAndOrderFront(nil)
+    }
+
+    private func applyPanelFont(to view:NSView) {
+        if let family=fontFamily {
+            if let label=view as? NSTextField,let old=label.font,
+               let font=NSFontManager.shared.font(withFamily:family,traits:[],weight:5,size:old.pointSize) {
+                label.font=font
+            }
+            if let button=view as? NSButton,let old=button.font,
+               let font=NSFontManager.shared.font(withFamily:family,traits:[],weight:5,size:old.pointSize) {
+                button.font=font
+            }
+        }
+        for child in view.subviews { applyPanelFont(to:child) }
+    }
+
+    private func reloadControlPanel() {
+        panel?.orderOut(nil)
+        panel=nil
+        apply()
+        showControls()
+    }
+
+    private func selectLanguage(at n:Int) {
+        guard ProjectLocale.allCases.indices.contains(n) else { return }
+        let choice=ProjectLocale.allCases[n]
+        guard choice != language else { return }
+        language=choice
+        if !smoke { defaults.set(language.rawValue,forKey:"projectLanguage") }
+        reloadControlPanel()
+    }
+
+    @objc private func pickLanguage(_ sender:NSPopUpButton) { selectLanguage(at:sender.indexOfSelectedItem) }
+    @objc private func pickMenuLanguage(_ sender:NSMenuItem) { selectLanguage(at:sender.tag) }
+
+    private func languageMenu() -> NSMenuItem {
+        let title=tr("🌐 Language","🌐 語言","🌐 语言")
+        let entry=NSMenuItem(title:title,action:nil,keyEquivalent:"")
+        let submenu=NSMenu(title:title)
+        for (index,choice) in ProjectLocale.allCases.enumerated() {
+            let option=item(choice.nativeName,#selector(pickMenuLanguage(_:)),state:choice==language)
+            option.tag=index
+            submenu.addItem(option)
+        }
+        entry.submenu=submenu
+        return entry
+    }
+
+    @objc private func chooseFont() {
+        // System font picker lists installed families and supports search.
+        let manager=NSFontManager.shared
+        manager.target=self
+        manager.action=#selector(changeFont(_:))
+        let base=fontFamily.flatMap { manager.font(withFamily:$0,traits:[],weight:5,size:13) } ?? .systemFont(ofSize:13)
+        manager.setSelectedFont(base,isMultiple:false)
+        manager.orderFrontFontPanel(nil)
+    }
+
+    @objc func changeFont(_ sender:NSFontManager) {
+        guard let family=sender.convert(.systemFont(ofSize:13)).familyName else { return }
+        fontFamily=family
+        if !smoke { defaults.set(family,forKey:"projectFontFamily") }
+        if let root=panel?.contentView { applyPanelFont(to:root) }
+    }
+
+    @objc private func useSystemFont() {
+        fontFamily=nil
+        if !smoke { defaults.removeObject(forKey:"projectFontFamily") }
+        reloadControlPanel()
     }
 
     @objc private func pickDensity(_ sender: NSSegmentedControl) {
@@ -1327,6 +1419,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               before.contains(where:{$0.size>10}), before.contains(where:{$0.size<5})
         else { finish("snow does not cover the screen or fall downward in layers") }
         _ = applicationShouldHandleReopen(NSApp,hasVisibleWindows:false)
+        let initialLanguage=language
+        let expected=["English","繁體中文","简体中文"]
+        let localizedToggle=["Enable Snow","開啟飄雪","开启飘雪"]
+        for n in ProjectLocale.allCases.indices {
+            selectLanguage(at:n)
+            guard snowButton?.title==localizedToggle[n],
+                  languageMenu().submenu?.items.map(\.title)==expected,
+                  languageMenu().submenu?.items[n].state == .on
+            else { finish("language selector: missing localized panel or incorrect menu order") }
+        }
+        if let index=ProjectLocale.allCases.firstIndex(of:initialLanguage) { selectLanguage(at:index) }
         guard panel?.isVisible == true, let selector=snowAmount, let switcher=snowButton, let scope=snowScope else { finish("Dock reopen did not show controls") }
         scope.selectedSegment=0
         pickScope(scope)
@@ -1458,20 +1561,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let m=NSMenu()
         let title=NSMenuItem(title:appName,action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
-        m.addItem(item("打开控制面板",#selector(showControls)))
-        m.addItem(item("窗沿灯：\(["关闭","彩色闪灯","暖白闪灯"][lightsMode])",#selector(toggleLights)))
-        m.addItem(item("派出窗沿推雪车",#selector(triggerWindowPlow)))
-        m.addItem(item("扫雪工具：\(["关闭","手套","雪铲"][sweepTool])",#selector(cycleTool)))
-        m.addItem(item("窗沿积雪与雪人",#selector(toggleVideoScene),state:videoScene))
-        m.addItem(item("Dock 冬景：雪屋、推雪车、雪橇",#selector(toggleDockWinter),state:dockWinter))
-        m.addItem(item("开启飘雪",#selector(toggleSnow),state:snow))
-        m.addItem(item("全屏飘雪",#selector(toggleScope),state:immersive))
-        m.addItem(item("切换雪量：\(density == 75 ? "小雪" : density == 150 ? "中雪" : "大雪")",#selector(changeDensity)))
+        m.addItem(item(tr("Open Controls","開啟控制面板","打开控制面板"),#selector(showControls)))
+        let lighting=[tr("Off","關閉","关闭"),tr("Color","彩色閃燈","彩色闪灯"),tr("Warm White","暖白閃燈","暖白闪灯")]
+        m.addItem(item(tr("Window Lights","窗沿燈","窗沿灯")+": "+lighting[lightsMode],#selector(toggleLights)))
+        m.addItem(item(tr("Send Window Plow","派出窗沿推雪車","派出窗沿推雪车"),#selector(triggerWindowPlow)))
+        m.addItem(item(tr("Snow Tools","清雪工具","扫雪工具")+": "+tools[sweepTool],#selector(cycleTool)))
+        m.addItem(item(tr("Window Ledge Snow and Snowmen","窗沿積雪與雪人","窗沿积雪与雪人"),#selector(toggleVideoScene),state:videoScene))
+        m.addItem(item(tr("Dock Winter Scene","Dock 冬景：雪屋、推雪車、雪橇","Dock 冬景：雪屋、推雪车、雪橇"),#selector(toggleDockWinter),state:dockWinter))
+        m.addItem(item(tr("Enable Snow","開啟飄雪","开启飘雪"),#selector(toggleSnow),state:snow))
+        m.addItem(item(tr("Desktop Snow","全螢幕飄雪","全屏飘雪"),#selector(toggleScope),state:immersive))
+        m.addItem(item(tr("Snow Amount","雪量","雪量")+": "+densities[density == 75 ? 0 : density == 150 ? 1 : 2],#selector(changeDensity)))
         m.addItem(.separator())
-        m.addItem(item("打开圣诞日历",#selector(openCalendar)))
-        m.addItem(item("播放原创《冬夜小调》",#selector(toggleMusic),state:player?.isPlaying == true))
+        m.addItem(item(tr("Open Advent Calendar","開啟聖誕日曆","打开圣诞日历"),#selector(openCalendar)))
+        m.addItem(item(tr("Play “Winter Lullaby”","播放原創《冬夜小調》","播放原创《冬夜小调》"),#selector(toggleMusic),state:player?.isPlaying == true))
         m.addItem(.separator())
-        m.addItem(item("退出",#selector(quit)))
+        m.addItem(languageMenu())
+        m.addItem(item(tr("Quit","結束","退出"),#selector(quit)))
         status.menu=m
         syncPanel()
     }
@@ -1486,7 +1591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             player?.volume=0.33
             player?.play()
             apply()
-        } catch {message("音频未能打开","检查应用资源是否完整。")}
+        } catch {message(tr("Could Not Open Audio","無法開啟音訊","音频未能打开"),tr("Check that the app’s bundled resources are intact.","請檢查應用程式資源是否完整。","检查应用资源是否完整。"))}
     }
     @objc private func quit(){NSApp.terminate(nil)}
     private func message(_ title:String,_ body:String) {
@@ -1496,11 +1601,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openCalendar() {
         NSApp.activate(ignoringOtherApps:true)
         let today=Season.today()
-        let result=NSTextField(wrappingLabelWithString:today.unlockedDoor==0 ? "每年 12 月 1 日开始开门。" : "已经解锁前 \(today.unlockedDoor) 扇门。")
+        let result=NSTextField(wrappingLabelWithString:today.unlockedDoor==0 ? tr("Doors start opening on December 1.","每年 12 月 1 日開始開門。","每年 12 月 1 日开始开门。") : tr("The first \(today.unlockedDoor) doors are unlocked.","已解鎖前 \(today.unlockedDoor) 扇門。","已经解锁前 \(today.unlockedDoor) 扇门。"))
         result.preferredMaxLayoutWidth=330
         result.lineBreakMode = .byWordWrapping
         let cal=NSStackView();cal.orientation = .vertical;cal.spacing=6;cal.alignment = .leading
-        let handler=DoorController(label:result,season:today)
+        let handler=DoorController(label:result,season:today,language:language)
         for row in 0..<5 {
             let g=NSStackView();g.spacing=5
             for col in 1...5 {
@@ -1515,23 +1620,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         cal.addArrangedSubview(result)
         let alert=NSAlert()
-        alert.messageText="圣诞倒数 · "+today.label
-        alert.informativeText="12 月每天解锁一扇门。已解锁的门可以回看。"
+        alert.messageText=tr("Christmas Countdown · ","聖誕倒數 · ","圣诞倒数 · ")+(today.days==0 ? tr("Merry Christmas!","聖誕快樂","圣诞快乐") : tr("\(today.days) days until Christmas","距聖誕節 \(today.days) 天","距圣诞节 \(today.days) 天"))
+        alert.informativeText=tr("A door opens each day in December. Revisit any door you’ve unlocked.","12 月每天解鎖一扇門。已解鎖的門可以重看。","12 月每天解锁一扇门。已解锁的门可以回看。")
         alert.accessoryView=cal;cal.layoutSubtreeIfNeeded();cal.frame.size=cal.fittingSize
-        alert.addButton(withTitle:"关闭")
+        alert.addButton(withTitle:tr("Close","關閉","关闭"))
         withExtendedLifetime(handler) { _ = alert.runModal() }
     }
 }
 final class DoorController:NSObject {
     let label:NSTextField
     let season:Season
-    init(label:NSTextField, season:Season){self.label=label;self.season=season}
+    let language: ProjectLocale
+    init(label:NSTextField, season:Season, language:ProjectLocale){self.label=label;self.season=season;self.language=language}
     @objc func tap(_ button:NSButton) {
         guard button.tag >= 1, button.tag <= season.unlockedDoor else {return}
-        let messages=["雪落在窗沿，今天给自己留一盏暖灯。","停一停，数三片不同方向的雪。","窗外很冷，屋里那束灯光很暖。","给今天的代码留一句好懂的注释。","把一颗想法像礼物一样收藏起来。"]
+        let messages=[
+            language.text("Leave a warm light on for yourself tonight.","雪落窗沿，替自己留一盞暖燈。","雪落在窗沿，给自己留一盏暖灯。"),
+            language.text("Pause and watch three snowflakes fall.","停一停，數三片飄落的雪。","停一停，数三片飘落的雪。"),
+            language.text("Cold outside, warm inside.","窗外寒冷，屋裡的燈很暖。","窗外很冷，屋里的灯光很暖。"),
+            language.text("Write a kind note for tomorrow’s you.","替明天的自己留一句溫暖的話。","给明天的自己留一句温暖的话。"),
+            language.text("Keep a small idea like a gift.","把一個靈感當作禮物珍藏。","把一个灵感当作礼物珍藏。")
+        ]
         let d=button.tag, key="opened.\(season.year).\(d)"
         defaults.set(true,forKey:key)
-        label.stringValue=d == 25 ? "25 · 圣诞快乐，愿你等到自己的雪。" : "\(d) · "+messages[(d-1)%messages.count]
+        label.stringValue=d == 25 ? language.text("25 · Merry Christmas!","25 · 聖誕快樂，願你等到自己的雪。","25 · 圣诞快乐，愿你等到自己的雪。") : "\(d) · "+messages[(d-1)%messages.count]
         button.title="✓ \(d)"
     }
 }
