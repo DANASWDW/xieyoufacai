@@ -849,18 +849,34 @@ final class DockWinterView: NSView {
         if width>=730 {
             func fit(_ kind: ReefKind, size: CGFloat, whereAllowed: (CGFloat)->Bool) -> CGFloat? {
                 let radius=kind.radius*size
-                let sites=stride(from:35,through:Int(width)-35,by:2).map { CGFloat($0) }.filter { x in
-                    whereAllowed(x) && x-radius>left && x+radius<right &&
-                    (!kind.tall || !(width*0.45..<width*0.55).contains(x)) &&
-                    fixedScenery.allSatisfy({ abs(x-$0.0)>radius+$0.1+2 }) &&
-                    patches.allSatisfy({ abs(x-$0.x)>radius+$0.radius+2.8 })
-                }
-                return sites.max { x,y in
-                    let gap: (CGFloat)->CGFloat = { a in
-                        (blocked.map { abs($0.0-a)-$0.1 } + patches.map { abs($0.x-a)-$0.radius }).min() ?? 0
+                let quietCenter = (width * 0.45)..<(width * 0.55)
+                var best: CGFloat?
+                var bestGap = -CGFloat.infinity
+                for point in stride(from:35,through:Int(width)-35,by:2) {
+                    let x = CGFloat(point)
+                    if !whereAllowed(x) || x-radius<=left || x+radius>=right { continue }
+                    if kind.tall && quietCenter.contains(x) { continue }
+                    var obstructed = false
+                    for (position, footprint) in fixedScenery {
+                        if abs(x-position)<=radius+footprint+2 {
+                            obstructed = true
+                            break
+                        }
                     }
-                    return gap(x)<gap(y)
+                    if obstructed { continue }
+                    for patch in patches {
+                        if abs(x-patch.x)<=radius+patch.radius+2.8 {
+                            obstructed = true
+                            break
+                        }
+                    }
+                    if obstructed { continue }
+                    var gap = CGFloat.infinity
+                    for (position, footprint) in blocked { gap=min(gap,abs(position-x)-footprint) }
+                    for patch in patches { gap=min(gap,abs(patch.x-x)-patch.radius) }
+                    if gap>bestGap { best=x; bestGap=gap }
                 }
+                return best
             }
             for (i,kind) in ReefKind.allCases.enumerated() where !patches.contains(where:{ $0.kind==kind }) {
                 let size=unit*0.67
@@ -2102,10 +2118,14 @@ final class DockWinterView: NSView {
         let lift=abs(sin(p*0.49))*2
         pose(0,lift) {
             line([CGPoint(x:-11,y:9),CGPoint(x:-15,y:11+sin(p)*2),CGPoint(x:-17,y:14+sin(p)*3)],body,2.2)
-            for (index,x) in [-8.0,-4.0,3.0,6.0].enumerated() {
-                let swing=sin(p+Double(index%2)*Double.pi)*5.5
-                line([CGPoint(x:x,y:5),CGPoint(x:x+swing,y:0.7+max(0,cos(p+Double(index)*1.7))*4)],body,2.1)
-                oval(x+swing-1,0.6+max(0,cos(p+Double(index)*1.7))*4,2.8,1.65,snow)
+            let pawOrigins: [CGFloat] = [-8.0,-4.0,3.0,6.0]
+            for (index,x) in pawOrigins.enumerated() {
+                let gait = Double(p) + Double(index % 2) * Double.pi
+                let stride = CGFloat(Darwin.sin(gait) * 5.5)
+                let toes = Double(p) + Double(index) * 1.7
+                let peak = CGFloat(max(0.0,Darwin.cos(toes)) * 4.0)
+                line([CGPoint(x:x,y:5),CGPoint(x:x+stride,y:0.7+peak)],body,2.1)
+                oval(x+stride-1,0.6+peak,2.8,1.65,snow)
             }
             oval(-11,4,20,10,body)
             oval(4,8,11,10,body);oval(10.5,8,7,5,snow)
