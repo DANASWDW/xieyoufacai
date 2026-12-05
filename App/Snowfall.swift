@@ -19,6 +19,9 @@ final class SnowfallView: NSView {
     private var elapsed: CGFloat = 0
     private var appliedDensity = 0
     private(set) var frost: FrostScene?
+    private let occlusionMask=CAShapeLayer()
+    private var lastOcclusion: [CGRect]?
+    private var lastBounds=CGRect.null
     var userWind: CGFloat=0
     override var isOpaque: Bool { false }
 
@@ -68,6 +71,25 @@ final class SnowfallView: NSView {
         }
     }
 
+    // Use the desktop z-order first. This mask also keeps the snow from
+    // showing through translucent window materials and rounded panel corners.
+    func protectWindows(_ windows:[CGRect], frame:CGRect) {
+        guard lastOcclusion != windows || lastBounds != frame else { return }
+        lastOcclusion=windows;lastBounds=frame
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        if let exposed=WindowLedges.airborneMask(size:frame.size,origin:frame.origin,appWindows:windows) {
+            occlusionMask.frame=bounds
+            occlusionMask.fillColor=CGColor(gray:0,alpha:1)
+            occlusionMask.path=exposed
+            layer?.mask=occlusionMask
+        } else { layer?.mask=nil }
+        CATransaction.commit()
+    }
+
+    func snowRegionContains(_ point: CGPoint) -> Bool {
+        bounds.contains(point) && (layer?.mask == nil || (occlusionMask.path?.contains(point) ?? false))
+    }
+
     func clearFallingParticles() {
         guard !grains.isEmpty else { return }
         CATransaction.begin();CATransaction.setDisableActions(true)
@@ -77,7 +99,7 @@ final class SnowfallView: NSView {
         CATransaction.commit()
     }
 
-    func advance(at time: Double, density: Int) {
+    func advance(at time: Double, density: Int, depositOn ledges: FrostScene?=nil) {
         guard let root=layer, bounds.width > 20, bounds.height > 20 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -121,7 +143,7 @@ final class SnowfallView: NSView {
             s.x+=(wind+s.sway*sin(elapsed*0.94+s.phase))*dt
             let before=s.y
             s.y-=s.speed*dt
-            if i%3 == 0, frost?.catchFlake(x:s.x,from:before,to:s.y) != nil { s.y = -12 }
+            if i%3 == 0, ledges?.catchFlake(x:s.x,from:before,to:s.y) != nil { s.y = -12 }
             if s.y < -10 {
                 s.y=bounds.height+10+CGFloat.random(in:0...50)
                 s.x = .random(in:-9...bounds.width+9)

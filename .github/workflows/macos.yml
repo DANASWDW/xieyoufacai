@@ -1,26 +1,68 @@
-name: macOS build
+name: macOS build and release
 on:
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  native:
+  build:
     runs-on: macos-15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: ./build-mac.sh
       - run: xcrun swiftc App/Season.swift Tests/SeasonSpec.swift -o /tmp/winterdesk-season && /tmp/winterdesk-season
       - run: node --test Tests/core.test.cjs && node Tests/preview-smoke.cjs
-      - run: |
-          arch=$(uname -m)
-          ditto -c -k --keepParent dist/nanoerDong.app "dist/nanoerDong-macos-${arch}.zip"
+      - name: Package verified build
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="dist/蟹You發財💰.app"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then test "${GITHUB_REF_NAME}" = "v$version"; fi
+          zip="xieyoufacai-v$version-macos-$(uname -m).zip"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" "dist/$zip"
+          unzip -tq "dist/$zip"
           cd dist
-          shasum -a 256 ./*.zip > SHA256SUMS.txt
+          shasum -a 256 "$zip" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: nanoerDong-mac
+          name: macOS
           path: |
             dist/*.zip
             dist/SHA256SUMS.txt
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macOS
+          path: dist
+      - name: Publish verified package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite a published version." >&2
+            exit 1
+          fi
+          gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "蟹You發財💰 $TAG" --notes "macOS build from this tag. Ad hoc signed, not Apple notarized. Source and local build instructions are in the repository."

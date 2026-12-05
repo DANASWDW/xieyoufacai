@@ -65,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var edges: [NSWindow] = []
     private var fields: [NSWindow] = []
     private var currentFields: [NSRect] = []
+    private var frostFields: [NSWindow] = []
+    private var currentFrostFields: [NSRect] = []
+    private var protectedWindows: [CGRect] = []
+    private var sceneWindows: [WindowLedges.Window] = []
+    private var lastProtection: Double = -1
     private var immersive = true
     private var videoScene = false
     private var dockWinter = true
@@ -94,9 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var musicButton: NSButton?
     private let smoke = CommandLine.arguments.contains("--desktop-smoke-test")
     private let startTime = ProcessInfo.processInfo.systemUptime
+    private let appName = Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? "蟹You發財💰"
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        if let url=Bundle.main.url(forResource:"Caishen",withExtension:"icns"),
+        if let url=Bundle.main.url(forResource:"KrabsCash",withExtension:"icns"),
            let icon=NSImage(contentsOf:url) {
             NSApp.applicationIconImage=icon
         }
@@ -119,9 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if smoke { snow=true; immersive=true; videoScene=false; density=150; dockWinter=true; sweepTool=0; selectedWind=0 }
         if launchScene { videoScene=true; snow=true; immersive=true; density=150 }
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.toolTip = "nanoerDong"
-        status.button?.setAccessibilityLabel("nanoerDong")
-        status.button?.image = NSImage(systemSymbolName:"snowflake",accessibilityDescription:"nanoerDong")
+        status.button?.toolTip = appName
+        status.button?.setAccessibilityLabel(appName)
+        status.button?.image = NSImage(systemSymbolName:"snowflake",accessibilityDescription:appName)
         NotificationCenter.default.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(self,selector:#selector(layoutChanged(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
@@ -158,13 +164,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w=NSWindow(contentRect:CGRect(x:0,y:0,width:440,height:530),
                            styleMask:[.titled,.closable,.miniaturizable],
                            backing:.buffered,defer:false)
-            w.title="nanoerDong"
+            w.title=appName
             w.isReleasedWhenClosed=false
             let icon=NSImageView(image:NSApp.applicationIconImage)
             icon.imageScaling = .scaleProportionallyUpOrDown
             icon.widthAnchor.constraint(equalToConstant:76).isActive=true
             icon.heightAnchor.constraint(equalToConstant:76).isActive=true
-            let title=NSTextField(labelWithString:"nanoerDong")
+            let title=NSTextField(labelWithString:appName)
             title.font = .systemFont(ofSize:26,weight:.semibold)
             let subtitle=NSTextField(labelWithString:"从屏幕顶端落下的冬雪。")
             subtitle.textColor = .secondaryLabelColor
@@ -238,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         snow=true;immersive=true
         apply()
         let now=ProcessInfo.processInfo.systemUptime-startTime
-        for w in fields {
+        for w in frostFields {
             if let frost=(w.contentView as? SnowfallView)?.frost {
                 frost.update(at:now,frame:w.frame)
                 if frost.startWindowPlow(at:now) { return }
@@ -294,6 +300,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for w in fields { w.orderOut(nil) }
         fields.removeAll()
         currentFields.removeAll()
+        for w in frostFields { w.orderOut(nil) }
+        frostFields.removeAll()
+        currentFrostFields.removeAll()
+        protectedWindows.removeAll()
+        sceneWindows.removeAll()
+        lastProtection = -1
     }
 
     private func fieldRect(on screen: NSScreen) -> NSRect {
@@ -304,12 +316,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateSnowFields() {
-        let allowed=snow && (immersive || videoScene) && !pausedForSession
-        let next=allowed ? NSScreen.screens.map(fieldRect(on:)).filter { $0.height > 40 } : []
-        guard next != currentFields else { return }
-        removeFields()
-        currentFields=next
-        for rect in next {
+        let screenRects=snow && !pausedForSession ? NSScreen.screens.map(fieldRect(on:)).filter { $0.height>40 } : []
+        let background=immersive ? screenRects : []
+        let foreground=videoScene ? screenRects : []
+        func overlay(in rect: CGRect, frost: Bool) -> NSWindow {
             let w=TopEdgeWindow(contentRect:rect,styleMask:.borderless,backing:.buffered,defer:false)
             w.isReleasedWhenClosed=false
             w.isOpaque=false
@@ -317,25 +327,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             w.hasShadow=false
             w.hidesOnDeactivate=false
             w.ignoresMouseEvents=true
-            // Below the Dock, menus, dialogs and the optional top-edge strip.
-            w.level = NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.modalPanelWindow))+1)
+            // Airborne flakes are below application windows and above the actual desktop.
+            // Only the window ledge artwork goes on top.
+            let level=frost ? Int(CGWindowLevelForKey(.modalPanelWindow))+1
+                            : Int(CGWindowLevelForKey(.normalWindow))-1
+            w.level=NSWindow.Level(rawValue:level)
             w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
             let view=SnowfallView(frame:CGRect(origin:.zero,size:rect.size))
+            if frost { view.setFrost(true) }
+            else {
+                view.protectWindows(protectedWindows,frame:rect)
+                view.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density)
+            }
             w.contentView=view
             w.setFrame(rect,display:true)
             w.orderFrontRegardless()
-            if immersive { view.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density) }
-            fields.append(w)
+            return w
         }
+        if foreground != currentFrostFields {
+            for w in frostFields { w.orderOut(nil) }
+            currentFrostFields=foreground
+            frostFields=foreground.map { overlay(in:$0,frost:true) }
+        }
+        if background != currentFields {
+            for w in fields { w.orderOut(nil) }
+            currentFields=background
+            refreshAirborneProtection(at:ProcessInfo.processInfo.systemUptime-startTime,force:true)
+            fields=background.map { overlay(in:$0,frost:false) }
+        }
+    }
+
+    private func refreshAirborneProtection(at now: Double, force: Bool=false) {
+        guard force || now-lastProtection>=WindowLedges.refreshInterval else { return }
+        lastProtection=now
+        sceneWindows=WindowLedges.screenWindows(in:.zero,testWindow:demoPanelID)
+        protectedWindows=sceneWindows.map(\.rect)
+        for w in fields { (w.contentView as? SnowfallView)?.protectWindows(protectedWindows,frame:w.frame) }
+        if let stage=dockStage { (stage.contentView as? DockWinterView)?.protectWindows(protectedWindows,frame:stage.frame) }
     }
 
     @objc private func layoutChanged(_ n: Notification) { updateLayout() }
     @objc private func applicationWindowChanged(_ n: Notification) {
-        guard snow,videoScene,!pausedForSession else { return }
+        guard snow,!pausedForSession else { return }
         updateSnowFields()
         let now=ProcessInfo.processInfo.systemUptime-startTime
-        for w in fields {
-            (w.contentView as? SnowfallView)?.frost?.update(at:now,frame:w.frame,force:true)
+        refreshAirborneProtection(at:now,force:true)
+        for w in frostFields {
+            (w.contentView as? SnowfallView)?.frost?.update(at:now,frame:w.frame,force:true,desktopWindows:sceneWindows)
         }
     }
     @objc private func sessionInactivated(_ n: Notification) { pausedForSession=true; removeEdges(); removeFields(); removeDockStage() }
@@ -356,7 +394,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         w.hasShadow=false;w.hidesOnDeactivate=false;w.ignoresMouseEvents=true
         w.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.floatingWindow))+1)
         w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
-        w.contentView=DockWinterView(frame:CGRect(origin:.zero,size:frame.size))
+        let view=DockWinterView(frame:CGRect(origin:.zero,size:frame.size))
+        view.protectWindows(protectedWindows,frame:frame)
+        w.contentView=view
         w.setFrame(frame,display:true)
         w.orderFrontRegardless()
         dockStage=w
@@ -364,11 +404,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateLayout() {
         updateSnowFields()
-        for w in fields {
-            guard let view=w.contentView as? SnowfallView else { continue }
-            view.setFrost(videoScene)
-            if !immersive { view.clearFallingParticles() }
-        }
         let next = (snow && !pausedForSession) ? NSScreen.screens.flatMap(TopEdge.segments(on:)) : []
         guard next != currentSegments else { return }
         removeEdges()
@@ -396,6 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let now=ProcessInfo.processInfo.systemUptime-startTime
         if now-lastLayout > 0.5 { updateLayout(); lastLayout=now }
         if now-dockCheckedAt>1.15 { updateDockStage();dockCheckedAt=now }
+        if immersive || dockWinter || videoScene { refreshAirborneProtection(at:now) }
         let pointer = sweepTool>0 ? NSEvent.mouseLocation : nil
         let previous=lastPointer
         lastPointer=pointer
@@ -409,14 +445,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let (from,to)=sweepPoints(for:stage) { v.sweep(from:from,to:to,shovel:sweepTool==2) }
             v.advance(at:now,density:density)
         }
+        for w in frostFields {
+            guard let frost=(w.contentView as? SnowfallView)?.frost else { continue }
+            frost.lightsMode=lightsMode
+            frost.testWindow=(smoke || panel?.isKeyWindow == true) ? demoPanelID : nil
+            frost.update(at:now,frame:w.frame,desktopWindows:sceneWindows)
+            if let (from,to)=sweepPoints(for:w) { frost.sweep(from:from,to:to,shovel:sweepTool==2,at:now) }
+        }
         for w in fields {
-            guard let snowfield=w.contentView as? SnowfallView else { continue }
-            snowfield.userWind=windOptions[selectedWind+2]
-            snowfield.frost?.lightsMode=lightsMode
-            snowfield.frost?.testWindow = (smoke || panel?.isKeyWindow == true) ? demoPanelID : nil
-            snowfield.frost?.update(at:now,frame:w.frame)
-            if let (from,to)=sweepPoints(for:w) { snowfield.frost?.sweep(from:from,to:to,shovel:sweepTool==2,at:now) }
-            if immersive { snowfield.advance(at:now,density:density) }
+            guard let particles=w.contentView as? SnowfallView else { continue }
+            let receiver=frostFields.first { $0.frame == w.frame }?.contentView as? SnowfallView
+            particles.userWind=windOptions[selectedWind+2]
+            particles.advance(at:now,density:density,depositOn:receiver?.frost)
         }
         for w in edges {
             guard let canvas=w.contentView as? TopEdgeSnowView else { continue }
@@ -429,7 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: full-screen downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, rounded full-width Dock snow, slower shared vehicle speed and deep-snow threshold, both sleigh directions, exclusive vehicle lane and two red-hat snowmen, verified small/mid/large ratios, immediate snow on all eligible windows, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and two continuous visible chimney plumes, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, 17 red scarves, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two red-hat snowmen, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -439,12 +479,200 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                       size:CGSize(width:900,height:600))
         guard ledges.count==12, maxed.first?.rect.minY==594, WindowLedges.refreshInterval<0.10
         else { finish("small, numerous or maximized windows are missing") }
+        let whole=WindowLedges.Window(id:901,rect:CGRect(x:90,y:90,width:390,height:240))
+        let cover=WindowLedges.Window(id:902,rect:CGRect(x:230,y:300,width:100,height:80))
+        let split=WindowLedges.project([cover,whole],size:CGSize(width:900,height:600))
+        let cut=WindowLedges.project([WindowLedges.Window(id:903,rect:CGRect(x:-40,y:90,width:190,height:240))],
+                                     size:CGSize(width:900,height:600))
+        guard let visible=split.first(where:{ $0.id==901 }), visible.visibleTop.count==2,
+              visible.rect.width==390, visible.roundLeft,visible.roundRight,
+              visible.exposed(94,visible.edge(at:94)-4),visible.exposed(475,visible.edge(at:475)-4),
+              !visible.exposed(275,330),
+              cut.first?.roundLeft==false,cut.first?.roundRight==true,
+              maxed.first?.roundLeft==false,maxed.first?.roundRight==false
+        else { finish("rounding or occlusion on window corners is wrong") }
+        let sample=WindowLedges.airborneMask(size:CGSize(width:320,height:180),origin:CGPoint(x:30,y:40),
+            appWindows:[CGRect(x:100,y:80,width:100,height:75),CGRect(x:140,y:96,width:115,height:74)])
+        guard sample?.contains(CGPoint(x:15,y:15))==true,
+              sample?.contains(CGPoint(x:72,y:42))==false,
+              sample?.contains(CGPoint(x:150,y:90))==false,
+              sample?.contains(CGPoint(x:205,y:111))==false
+        else { finish("overlapping apps did not get a full snow cutout") }
+
+        let aPath=visible.contour(Array(repeating:3,count:40))
+        guard aPath.contains(CGPoint(x:91.5,y:visible.edge(at:91.5)-3)),
+              aPath.contains(CGPoint(x:478.5,y:visible.edge(at:478.5)-3)),
+              !aPath.contains(CGPoint(x:91.5,y:visible.rect.minY+1))
+        else { finish("window snow leaves a corner gap or hangs off the edge") }
+
         guard let dock=dockStage, dock.isVisible, dock.ignoresMouseEvents,
               let dockView=dock.contentView as? DockWinterView,
-              dock.frame.height==112, DockWinterLayout.frame()==dock.frame,
+              dock.frame.height==DockWinterLayout.height, DockWinterLayout.frame()==dock.frame,
               NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY + DockWinterLayout.base >= $0.visibleFrame.minY }),
-              DockWinterView.houseCount==4,DockWinterView.dogCount==3
+              DockWinterView.buildings == [.rock,.moai,.pineapple,.krab,.bucket,.dome,.cottage],
+              DockWinterView.buildingCenters(left:0,span:1000).last==810,
+              DockWinterView.dogCount==3
         else { finish("Dock winter overlay outside its safe lane") }
+        let strides=(0..<160).map { ResidentStride(CGFloat($0)/40) }
+        guard ResidentStride.walkingSpeed==96, ResidentStride.stepDistance==46,
+              strides.allSatisfy({ s in
+                  min(s.footY(-1),s.footY(1))==0 &&
+                    s.handX(1)*s.footX(1)<=0 && s.handX(-1)*s.footX(-1)<=0
+              }),strides.contains(where:{ $0.footY(1)>2 }),strides.contains(where:{ $0.footY(-1)>2 })
+        else { finish("walk lacks alternating support or opposing arm swing") }
+        for r in DockResident.allCases {
+            guard let scarf=dockView.residentSample(r,steps:0.34),
+                  let otherStep=dockView.residentSample(r,steps:1.25),
+                  let plain=dockView.residentSample(r,steps:0.34,wearScarf:false),
+                  scarf.tiffRepresentation != otherStep.tiffRepresentation
+            else { finish("resident sprite or movement missing") }
+            var newRed=0
+            for y in 0..<scarf.pixelsHigh {
+                for x in 0..<scarf.pixelsWide {
+                    guard let a=scarf.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                          a.alphaComponent>0.8,a.redComponent>0.78,a.greenComponent<0.46,a.blueComponent<0.46,
+                          let b=plain.colorAt(x:x,y:y)?.usingColorSpace(.sRGB) else { continue }
+                    if b.alphaComponent<0.45 || abs(a.redComponent-b.redComponent)+abs(a.greenComponent-b.greenComponent)+abs(a.blueComponent-b.blueComponent)>0.19 { newRed+=1 }
+                }
+            }
+            guard newRed>=12 else { finish("resident has no visible scarf: " + String(describing:r)) }
+        }
+        if let path=ProcessInfo.processInfo.environment["NANOER_RESIDENT_TEST_SAMPLE"] {
+            for r in [DockResident.sponge,.star,.crab,.sandy,.gary] {
+                if let sprite=dockView.residentSample(r,steps:0.34),
+                   let png=sprite.representation(using:.png,properties:[:]) {
+                    try? png.write(to:URL(fileURLWithPath:path+"-"+String(describing:r)+".png"),options:.atomic)
+                }
+            }
+        }
+        var neighborhood=DockNeighborhood(seed:2546)
+        var traffic=DockWinterModel()
+        var sightings=Set<DockResident>(), doorsSeen=Set<Int>()
+        var visited=false, returned=false, sawSleigh=false, sawPlow=false
+        var leftEnd=false, rightEnd=false
+        for _ in 0..<36000 {
+            let blocked = traffic.roadOccupied
+            let occupied=neighborhood.step(0.035,centers:dockView.sceneBuildingCenters,
+                                           width:dockView.bounds.width,vehicle:blocked)
+            traffic.step(0.035,pathWidth:dockView.bounds.width-108,reserveRoad:occupied)
+            let vehicle = traffic.roadOccupied
+            guard !vehicle || neighborhood.trips.isEmpty else { finish("resident in vehicle lane") }
+            sawSleigh = sawSleigh || traffic.sleighProgress != nil
+            sawPlow = sawPlow || traffic.truckInLane
+            for i in 0..<7 where neighborhood.door(i)>0.45 { doorsSeen.insert(i) }
+            for trip in neighborhood.trips {
+                sightings.insert(trip.resident)
+                visited = visited || (trip.host != nil && trip.destination != trip.source)
+                returned = returned || trip.source==trip.destination
+                leftEnd = leftEnd || trip.goal<dockView.bounds.midX
+                rightEnd = rightEnd || trip.goal>dockView.bounds.midX
+                let startWalk=trip.start+DockNeighborhood.Trip.doorTime
+                let watchA=trip.pose(at:startWalk+trip.outTime*0.25)
+                let watchB=trip.pose(at:startWalk+trip.outTime*0.75)
+                let observedSpeed=abs(watchB.x-watchA.x)/(trip.outTime*0.50)
+                guard observedSpeed<=96.001,
+                      (trip.outTime<=0.25 || abs(observedSpeed-96)<0.001)
+                else { finish("residents did not use the slower walking pace") }
+                let pose=trip.pose(at:neighborhood.now)
+                guard pose.x>=0,pose.x<=dockView.bounds.width,pose.opacity>=0,pose.opacity<=1
+                else { finish("resident sprite went beyond the road") }
+            }
+            if sightings.count==DockResident.allCases.count && doorsSeen.count==7 &&
+               visited && returned && sawSleigh && sawPlow && leftEnd && rightEnd { break }
+        }
+        guard sightings.count==DockResident.allCases.count,doorsSeen.count==7,
+              visited,returned,sawSleigh,sawPlow,leftEnd,rightEnd
+        else { finish("neighborhood did not exercise the full cast, visits, doors and vehicles") }
+        // Run both the animator and civil-time scheduler without waiting a whole day.
+        var calendar=Calendar(identifier:.gregorian)
+        calendar.timeZone=TimeZone(secondsFromGMT:0)!
+        let day=Date(timeIntervalSince1970:1_767_225_600)
+        var postal=DockPostalClock(), deliveries=0
+        for minute in 0..<1440 {
+            let stamp=day.addingTimeInterval(Double(minute*60))
+            let expected=DockPostalClock.minutes.contains(minute%60)
+            let due=postal.due(at:stamp,calendar:calendar)
+            guard expected==due, !postal.due(at:stamp.addingTimeInterval(12),calendar:calendar)
+            else { finish("mail minute schedule repeated or missed a slot") }
+            if due { deliveries+=1 }
+        }
+        guard deliveries==192 else { finish("wrong number of scheduled postal trips per day") }
+        var burgerSchedule=DockBurgerClock(), stops:[[Int]]=[[],[]]
+        for seconds in 0...610 {
+            for side in burgerSchedule.due(through:CGFloat(seconds)) { stops[side.rawValue].append(seconds) }
+            guard burgerSchedule.due(through:CGFloat(seconds)+0.35).isEmpty else { finish("duplicate burger trip") }
+        }
+        guard stops == [[2,122,242,362,482,602],[6,126,246,366,486,606]],
+              burgerSchedule.due(through:3600).count==2,
+              burgerSchedule.due(through:3600.25).isEmpty else { finish("burger trips did not recur separately every two minutes") }
+
+        for width in [CGFloat(268),dockView.bounds.width] {
+            let view=DockWinterView(frame:CGRect(x:0,y:0,width:width,height:DockWinterLayout.height))
+            let layout=view.commerceLayout
+            let clock=Calendar.current
+            let wall=clock.date(bySettingHour:12,minute:3,second:0,of:day)!
+            let minimumQueue = 2
+            var market=DockCommerce(seed:78)
+            var local=DockNeighborhood(seed:27)
+            var vans=DockWinterModel()
+            var rightQueueSizes=Set<Int>(), ingress=Set<Bool>()
+            var outDoors=Set<Bool>(), inDoors=Set<Bool>()
+            var assignedHomes:[DockResident:Int]=[:]
+            let housing=layout.homes
+            guard housing.count==(width>=530 ? 6 : 4),
+                  housing.allSatisfy({ ($0.x<width/2)==$0.fromLeft && min($0.x,width-$0.x)<=88 }),
+                  Set(housing.map(\.style)).count==housing.count else { finish("both edge districts must have real homes") }
+            var hasDelivery=false,mailStarted=false,hadTruck=false,hadSleigh=false,eatingOnLeft=false
+            var postponement=DockCommerce(seed:100)
+            _=postponement.step(0.05,layout:layout,date:wall,elapsed:7,vehicle:true)
+            guard postponement.mailPending==1,postponement.poster==nil,postponement.customers.isEmpty else { finish("mail did not wait for traffic") }
+            _=postponement.step(0.05,layout:layout,date:wall.addingTimeInterval(6),elapsed:13,vehicle:false)
+            guard postponement.poster != nil,postponement.mailPending==0,
+                  Set(postponement.customers.map(\.fromLeft))==[true,false] else { finish("mail did not resume after traffic") }
+            for i in 0..<21000 {
+                let blocked=vans.roadOccupied
+                let elapsed=CGFloat(i)*0.045
+                let reserve=market.step(0.045,layout:layout,date:wall.addingTimeInterval(Double(elapsed)),
+                                        elapsed:elapsed,vehicle:blocked,avoid:local.actors)
+                let walking=local.step(0.045,centers:view.sceneBuildingCenters,width:width,
+                                       vehicle:blocked,avoid:market.actors)
+                vans.step(0.045,pathWidth:width-108,reserveRoad:reserve || walking)
+                guard (!vans.roadOccupied || (market.actors.isEmpty && local.trips.isEmpty)),
+                      market.actors.isDisjoint(with:local.actors),
+                      market.actors.count==market.customers.count+(market.poster == nil ? 0 : 1) else {
+                    finish("market pedestrian duplicated or entered active vehicle lane")
+                }
+                let lineup=market.customers.filter{ $0.phase == .line }
+                rightQueueSizes.insert(lineup.count)
+                guard lineup.allSatisfy({ $0.x>layout.shop && $0.facing == -1 }),
+                      zip(lineup,lineup.dropFirst()).allSatisfy({ $1.x-$0.x>=layout.spacing-0.65 })
+                else { finish("right-side queue lost its spacing or facing") }
+                for p in market.customers {
+                    if p.phase == .incoming { ingress.insert(p.fromLeft) }
+                    if p.phase == .eating && p.x<layout.shop-1 && p.facing == -1 { eatingOnLeft=true }
+                    guard housing.indices.contains(p.home),housing[p.home].fromLeft==p.fromLeft,
+                          assignedHomes[p.actor].map({$0==p.home}) ?? true else { finish("customer did not keep the same house") }
+                    assignedHomes[p.actor]=p.home
+                    if p.phase == .departing || p.phase == .entering {
+                        guard abs(p.x-housing[p.home].x)<0.36,
+                              p.depth>=0,p.depth<=DockCommerce.doorstepDepth else { finish("customer did not cross the physical doorstep") }
+                        if market.door(p.home)>0.82 {
+                            if p.phase == .departing { outDoors.insert(p.fromLeft) }
+                            else { inDoors.insert(p.fromLeft) }
+                        }
+                    }
+                }
+                mailStarted = mailStarted || (market.poster?.hatch(layout) ?? 0)>0.90
+                hasDelivery = hasDelivery || (market.mailed>=1 && market.poster==nil)
+                hadTruck = hadTruck || vans.truckInLane
+                hadSleigh = hadSleigh || vans.sleighProgress != nil
+                if rightQueueSizes.contains(where:{$0>=minimumQueue}),ingress.count==2,market.served>=12,
+                    outDoors.count==2,inDoors.count==2,market.returned>=6,mailStarted,hasDelivery,hadTruck,hadSleigh,eatingOnLeft { break }
+            }
+            guard rightQueueSizes.contains(where:{$0>=minimumQueue}),ingress.count==2,market.served>=12,
+                  outDoors.count==2,inDoors.count==2,market.returned>=6,mailStarted,hasDelivery,hadTruck,hadSleigh,eatingOnLeft
+            else { finish("market coverage failed on \(width): queues \(rightQueueSizes), ingress \(ingress), served \(market.served), mail \(hasDelivery), truck \(hadTruck), sleigh \(hadSleigh)") }
+        }
         var model=DockWinterModel()
         for _ in 0..<150 {
             model.step(0.02)
@@ -472,31 +700,501 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               SnowProfile.lowerAtCorner(0,width:dock.frame.width,radius:DockWinterLayout.corner)>12,
               SnowProfile.lowerAtCorner(35,width:dock.frame.width,radius:DockWinterLayout.corner)==0
         else { finish("shared slower speed or rounded Dock corners not applied") }
+        for width: CGFloat in [180,320,520,dockDistance,2400] {
+            var convoy=DockWinterModel()
+            for i in 0..<58 {
+                for _ in 0..<18 { convoy.deposit(fraction:(CGFloat(i)+0.5)/58,amount:0.83) }
+            }
+            var delay: CGFloat?=nil
+            var overlap=false
+            for _ in 0..<7000 {
+                let prior=convoy.truckInLane
+                convoy.step(0.02,snowfall:0,pathWidth:width)
+                if !prior && convoy.truckInLane { delay=convoy.sleighElapsed }
+                if convoy.truckInLane, let gap=convoy.convoyGap {
+                    overlap=true
+                    guard gap>=DockWinterModel.requiredGap-0.01,convoy.sleighLeads
+                    else { finish("snow convoy failed clearance") }
+                }
+                if convoy.pass == .forming { break }
+            }
+            guard let delay, delay>=5.0,delay<=5.025,
+                  width<600 || overlap else { finish("plow did not depart five seconds after the sleigh") }
+        }
+        let seam=CGRect(x:0,y:DockWinterLayout.base,width:dock.frame.width,height:1)
+        let depths=Array(repeating:CGFloat(11),count:58)
+        let slim=DockWinterLayout.snowOutline(depths,in:seam)
+        let standard=SnowProfile.wrapped(depths,at:seam,radius:DockWinterLayout.corner,overlap:DockWinterLayout.overlap)
+        for inset: CGFloat in [0.5,1.5,3,6,10,13] {
+            for x in [inset,seam.width-inset] {
+                let y=seam.minY-SnowProfile.lowerAtCorner(x,width:seam.width,radius:DockWinterLayout.corner)
+                guard slim.contains(CGPoint(x:x,y:y)),slim.contains(CGPoint(x:x,y:y-1)),
+                      !slim.contains(CGPoint(x:x,y:y-4.8)),
+                      !slim.contains(CGPoint(x:x,y:y+4.8)),
+                      standard.contains(CGPoint(x:x,y:y-4.8))
+                else { finish("rounded Dock snow did not taper without opening a gap") }
+            }
+        }
+        let melt=DockWinterLayout.meltThreads(width:seam.width)
+        guard melt.count>=12,melt.filter({$0.x<22}).count==4,
+              melt.filter({$0.x>seam.width-22}).count==4,
+              melt.allSatisfy({$0.drop>3 && $0.drop<8 && $0.width<2}),
+              let hanging=melt.first,
+              let early=DockWinterLayout.meltDrop(hanging,at:1.29),
+              let late=DockWinterLayout.meltDrop(hanging,at:1.77),
+              early.opacity>0.3,late.y<early.y,
+              early.y<hanging.seam-hanging.drop
+        else { finish("corner melt did not hang below the seam and fall") }
+        let hem=DockWinterLayout.meltHem(width:seam.width)
+        for part in 1...99 {
+            let x=seam.width*CGFloat(part)/100
+            let y=DockWinterLayout.seamHeight(at:x,width:seam.width)
+            let drop=DockWinterLayout.meltHemDepth(at:x,width:seam.width)
+            guard hem.contains(CGPoint(x:x,y:y-1)),
+                  hem.contains(CGPoint(x:x,y:y-drop+1.2)),
+                  !hem.contains(CGPoint(x:x,y:y-drop-0.85))
+            else { finish("continuous melt edge has a gap or clips outside the Dock") }
+        }
+        guard DockWinterLayout.meltHemDepth(at:seam.midX,width:seam.width)>12,
+              melt.contains(where:{ $0.x>seam.midX*0.85 && $0.x<seam.midX*1.15 && $0.seam<seam.minY-9 })
+        else { finish("melt did not reach below the center of the full Dock rail") }
+        for v: CGFloat in [-9.5,-8,-1,1,9,10.8,11.4] {
+            let probe=CGPoint(x:seam.midX,y:seam.minY+v)
+            guard slim.contains(probe)==standard.contains(probe) else { finish("Dock snow center was thinned") }
+        }
         var triggered=false, formationSeen=false, outbound=false, inbound=false
+        var plowDirections=Set<Bool>()
         for _ in 0..<6400 {
             let previous=model.pass
             model.step(0.02)
-            if let sleigh=model.sleighProgress {
-                guard !model.truckInLane else { finish("two vehicles would share the same route") }
+            if let sleigh=model.sleighProgress, !model.sleighLeads {
+                guard !model.truckInLane else { finish("looping sleigh shares the plow route") }
                 if sleigh<0.5 { outbound=true } else { inbound=true }
             }
             if previous == .gathering && model.pass == .plowing {
                 guard model.maxSnow > DockWinterModel.threshold && model.meanSnow>=DockWinterModel.meanThreshold else { finish("early plow") }
                 triggered=true
+                plowDirections.insert(model.leftToRight)
             }
             if model.pass == .forming && model.thrown>0 { formationSeen=true }
             if model.formed.allSatisfy({$0}) { break }
         }
-        guard triggered, formationSeen, outbound, inbound, model.formed.allSatisfy({$0}) else { finish("snow was not pushed and formed on both sides") }
+        guard triggered, formationSeen, outbound, inbound, plowDirections.count==2, model.formed.allSatisfy({$0}) else { finish("snow was not pushed and formed on both sides") }
         dockView.advance(at:0,density:150)
         guard let rep=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds) else { finish("Dock winter rendering missing") }
         dockView.cacheDisplay(in:dockView.bounds,to:rep)
         let rows=0..<rep.pixelsHigh, cols=0..<rep.pixelsWide
         guard rows.contains(where: { y in cols.contains(where: { x in (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.4 }) })
         else { finish("Dock scene has no drawn pixels") }
+        if let preview=ProcessInfo.processInfo.environment["NANOER_DOCK_TEST_PREVIEW"] {
+            let staged=DockWinterView(frame:dockView.bounds)
+            let stamp=Calendar.current.date(bySettingHour:12,minute:3,second:0,of:day)!
+            var captured=Set<String>()
+            for i in 0..<1020 {
+                let t=Double(i)*0.05
+                staged.advance(at:t,density:150,date:stamp.addingTimeInterval(t))
+                var labels:[String]=[]
+                if (staged.commerce.poster?.hatch(staged.commerceLayout) ?? 0)>0.98 { labels.append("post") }
+                for actor in staged.commerce.customers where staged.commerce.door(actor.home)>0.94 {
+                    if actor.phase == .departing { labels.append(actor.fromLeft ? "left-out" : "right-out") }
+                    if actor.phase == .entering { labels.append(actor.fromLeft ? "left-home" : "right-home") }
+                }
+                if staged.commerce.customers.filter({ $0.phase == .line }).count>=2,
+                   staged.commerce.customers.contains(where:{ $0.phase == .eating && $0.x<staged.commerceLayout.shop-42 }) { labels.append("market") }
+                for label in labels where !captured.contains(label) {
+                    if let frame=staged.bitmapImageRepForCachingDisplay(in:staged.bounds) {
+                        staged.cacheDisplay(in:staged.bounds,to:frame)
+                        if let png=frame.representation(using:.png,properties:[:]) {
+                            try? png.write(to:URL(fileURLWithPath:preview+"."+label+".png"),options:.atomic)
+                            captured.insert(label)
+                        }
+                    }
+                }
+                if captured.count==6 { break }
+            }
+        }
+        let centers=dockView.sceneBuildingCenters
+        let windWidth=dock.frame.width
+        let renderScale=CGFloat(rep.pixelsWide)/dockView.bounds.width
+        let renderY=CGFloat(rep.pixelsHigh)/dockView.bounds.height
+        let wing=min(150,windWidth*0.105)
+        for leftWing in [true,false] {
+            let x0=Int((leftWing ? 12 : windWidth-wing)*renderScale)
+            let x1=Int((leftWing ? wing : windWidth-12)*renderScale)
+            let top=rep.pixelsHigh-Int((DockWinterLayout.base+82)*renderY)
+            let bottom=rep.pixelsHigh-Int((DockWinterLayout.base+37)*renderY)
+            var distantPixels=0
+            for y in top..<bottom {
+                for x in x0..<x1 {
+                    if (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.08 { distantPixels+=1 }
+                }
+            }
+            guard distantPixels<60 else { finish("removed mirage still draws over the end neighborhood") }
+        }
+        let gustEast=4.8,gustWest=64.8
+        let firstGust=DockWeather.leaves(at:2.45,width:windWidth,ground:DockWinterLayout.base)
+        let firstLater=DockWeather.leaves(at:2.69,width:windWidth,ground:DockWinterLayout.base)
+        let otherGust=DockWeather.leaves(at:62.45,width:windWidth,ground:DockWinterLayout.base)
+        let otherLater=DockWeather.leaves(at:62.69,width:windWidth,ground:DockWinterLayout.base)
+        let intervals=(0..<1220).map { CGFloat($0)*0.1 }
+        let localScenery=DockWinterView.sceneryPeaks(width:windWidth)
+        let reef=DockWinterView.scatteringReef(width:windWidth,peaks:localScenery)
+        guard Set(reef.map(\.kind)) == Set(DockWinterView.ReefKind.allCases),
+              reef.contains(where:{ $0.x<windWidth/3 }),reef.contains(where:{ $0.x>windWidth*2/3 }),
+              reef.allSatisfy({ spot in
+                  spot.x-spot.radius>29 && spot.x+spot.radius<windWidth-29 &&
+                  centers.allSatisfy { abs($0-spot.x)>spot.radius+14 } &&
+                  (!spot.kind.tall || !(windWidth*0.45..<windWidth*0.55).contains(spot.x))
+              })
+        else { finish("reef decoration missing a kind or blocking the street at \(windWidth): \(reef.map { "\($0.kind)@\(Int($0.x))" })") }
+        let lean=intervals.map { DockWeather.snowmanAngle(at:$0,x:0.4,index:8) }
+        guard DockWeather.direction(at:0)==1,DockWeather.direction(at:59.999)==1,
+              DockWeather.direction(at:60)==(-1),DockWeather.direction(at:119.999)==(-1),
+              DockWeather.direction(at:120)==1,
+              DockWeather.gust(at:0.65,x:0)>0,DockWeather.gust(at:0.65,x:1)==0,
+              DockWeather.gust(at:60.65,x:1)<0,DockWeather.gust(at:60.65,x:0)==0,
+              DockWeather.gust(at:30,x:0.45)>0.55,DockWeather.gust(at:90,x:0.45)<(-0.55),
+              abs(DockWeather.gust(at:59.99,x:0.5))<0.01,
+              abs(DockWeather.snowDrift(at:3,x:0.4,radius:1.25))>122,
+              abs(DockWeather.snowDrift(at:63,x:0.4,radius:1.25))>122,
+              centers.enumerated().allSatisfy({ i,x in
+                  DockWeather.buildingAngle(at:gustEast,x:x/windWidth,index:i)<(-1.35) &&
+                  DockWeather.buildingAngle(at:gustWest,x:x/windWidth,index:i)>1.35
+              }),
+              let minLean=lean.min(),let maxLean=lean.max(),minLean<(-0.8),maxLean>0.8,
+              lean.allSatisfy({abs($0)<=2.25}),
+              firstGust.count>=4,otherGust.count>=4,
+              (firstLater.first?.position.x ?? 0)>(firstGust.first?.position.x ?? windWidth),
+              (otherLater.first?.position.x ?? windWidth)<(otherGust.first?.position.x ?? 0),
+              intervals.allSatisfy({ DockWeather.leaves(at:$0,width:windWidth,ground:27).count<=10 }),
+              intervals.contains(where:{ DockWeather.leaves(at:$0,width:windWidth,ground:27).count>=8 }),
+              let leafFirst=firstGust.first,let leafLater=firstLater.first,
+              abs((leafLater.position.x-leafFirst.position.x)/windWidth-0.24/5.15)<0.0001,
+              DockWeather.leaves(at:11,width:windWidth,ground:27).isEmpty,
+              localScenery.count>=4,Set(localScenery.map(\.height)).count==localScenery.count,
+              localScenery.allSatisfy({ $0.height<17 && $0.x-$0.width/2>=43 && $0.x+$0.width/2<=windWidth-43 })
+        else { finish("snow peaks, small sway, minute-long alternating gusts or limited leaves are out of range") }
+        let timingView=DockWinterView(frame:CGRect(x:0,y:0,width:350,height:DockWinterLayout.height))
+        timingView.advance(at:12.0,density:75)
+        timingView.advance(at:72.0,density:75)
+        guard timingView.weatherTime==60,DockWeather.direction(at:timingView.weatherTime)==(-1),timingView.model.clock<1
+        else { finish("dropped frames delay the minute change") }
+        let firstLandings=DockWeather.landings(after:0,through:10)
+        let laterLandings=DockWeather.landings(after:60,through:70)
+        guard firstLandings.count==4,laterLandings.count==4,
+              firstLandings.allSatisfy({ (0.23...0.77).contains($0.fraction) }),
+              DockWeather.landings(after:9,through:11).isEmpty
+        else { finish("leaves did not split into airborne and grounded groups") }
+        var leafTest=DockLeafLitter()
+        leafTest.add(firstLandings);leafTest.add(firstLandings)
+        guard let target=firstLandings.min(by:{ $0.fraction<$1.fraction }),leafTest.fallen.count==4
+        else { finish("fallen leaves were unstable or duplicated") }
+        leafTest.scoop(from:0,to:target.fraction+0.001,reach:0)
+        guard leafTest.cargo.map(\.id)==[target.id],leafTest.fallen.count==3
+        else { finish("plow cleared leaves it had not reached") }
+        leafTest.scoop(from:1,to:target.fraction,reach:0)
+        guard leafTest.fallen.isEmpty,leafTest.cargo.count==4 else { finish("reverse pass did not pick up swept leaves") }
+        leafTest.finishPass()
+        guard leafTest.cargo.isEmpty else { finish("leaves were not carried out at the end") }
+        let litterView=DockWinterView(frame:CGRect(x:0,y:0,width:590,height:DockWinterLayout.height))
+        var sawLitter=false,sawCargo=false,cargoWasCleared=false
+        for n in 0..<5500 {
+            let previous=Set(litterView.leafLitter.fallen.map(\.id))
+            let wasPlowing=litterView.model.truckInLane
+            litterView.advance(at:Double(n)*0.055,density:150)
+            let current=Set(litterView.leafLitter.fallen.map(\.id))
+            let plowing=litterView.model.truckInLane
+            guard previous.isSubset(of:current) || wasPlowing || plowing
+            else { finish("a landed leaf vanished before the actual plow reached it") }
+            sawLitter = sawLitter || (!plowing && current.count>=3)
+            sawCargo = sawCargo || (plowing && !litterView.leafLitter.cargo.isEmpty)
+            cargoWasCleared = cargoWasCleared || (wasPlowing && !plowing && sawCargo && litterView.leafLitter.cargo.isEmpty)
+            if sawLitter && sawCargo && cargoWasCleared { break }
+        }
+        guard sawLitter,sawCargo,cargoWasCleared else { finish("Dock view never collected and removed real landed leaves") }
+        let planted=DockWinterView.festiveTrees(width:dock.frame.width)
+        let compact=DockWinterView.festiveTrees(width:360)
+        let snowfolk=DockWinterView.festiveSnowmen(width:dock.frame.width)
+        guard snowfolk.count>=5,Set(snowfolk.map { Int(($0.scale*100).rounded()) }).count>=4,
+              Dictionary(grouping:snowfolk,by:{ $0.cluster }).values.contains(where:{ $0.count==2 }),
+              snowfolk.allSatisfy({ !(dock.frame.width*0.45..<dock.frame.width*0.55).contains($0.x) })
+        else { finish("static snowman clusters or scale variety are missing") }
+        let eaves=DockWinterView.buildings.map(DockWinterView.festiveEaves)
+        guard planted.count>=5,
+              Set(planted.map { Int(($0.scale*100).rounded()) }).count>=4,
+              Dictionary(grouping:planted,by:{ $0.family }).values.contains(where:{ $0.count>=2 }),
+              Dictionary(grouping:planted,by:{ $0.family }).values.contains(where:{ $0.count==1 }),
+              (planted+compact).allSatisfy({ $0.x>34 }),
+              planted.allSatisfy({ !(dock.frame.width*0.45..<dock.frame.width*0.55).contains($0.x) }),
+              eaves.allSatisfy({ !$0.isEmpty && $0.allSatisfy({ abs($0.x)>=16 && $0.y-15*$0.size>7 }) }),
+              eaves.flatMap({ $0 }).contains(where:{ $0.kind == .knot }),
+              eaves.flatMap({ $0 }).contains(where:{ $0.kind == .lantern })
+        else { finish("festival decorations are crowding the center or a doorway") }
+        if let preview=ProcessInfo.processInfo.environment["NANOER_DOCK_TEST_PREVIEW"],
+           let png=rep.representation(using:.png,properties:[:]) {
+            try? png.write(to:URL(fileURLWithPath:preview),options:.atomic)
+        }
+        let pixelScale=CGFloat(rep.pixelsWide)/dockView.bounds.width
+        let rowScale=CGFloat(rep.pixelsHigh)/dockView.bounds.height
+        let paintedReef=Set(reef.filter { spot in
+            let px=Int(spot.x*pixelScale), dx=max(2,Int(spot.radius*pixelScale))
+            let y0=max(0,rep.pixelsHigh-Int((DockWinterLayout.base+19*spot.scale+1)*rowScale))
+            let y1=min(rep.pixelsHigh,rep.pixelsHigh-Int((DockWinterLayout.base+2.6*spot.scale+1)*rowScale))
+            return y0<y1 && (y0..<y1).contains { y in
+                (max(0,px-dx)..<min(rep.pixelsWide,px+dx)).contains { x in
+                    guard let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),c.alphaComponent>0.85 else { return false }
+                    return max(c.redComponent,c.greenComponent,c.blueComponent)
+                        - min(c.redComponent,c.greenComponent,c.blueComponent)>0.13 &&
+                        min(c.redComponent,c.greenComponent,c.blueComponent)<0.65
+                }
+            }
+        }.map(\.kind))
+        guard paintedReef==Set(DockWinterView.ReefKind.allCases)
+        else { finish("one or more reef or shell styles did not render: " + String(describing:paintedReef)) }
+
+        let smokeScale=min(0.82,max(0.32,(dock.frame.width-108)*0.09/67))
+        let stream=DockWinterView.smokeTrail(at:0)
+        let shifting=DockWinterView.smokeTrail(at:0.64)
+        guard stream.count==54,stream.first?.y==0,
+              let upper=stream.last,upper.y>=60,upper.opacity<0.005,
+              stream[33].radius>stream[0].radius*2,
+              abs(stream[39].x-shifting[39].x)>1.0,
+              let snowyHouse=centers.last
+        else { finish("chimney plume is short, disconnected or static") }
+        func smokePixels(_ bitmap: NSBitmapImageRep, center: CGFloat=snowyHouse,
+                         scale: CGFloat=smokeScale, lower: CGFloat=56, upper: CGFloat=128) -> Set<Int> {
+            var result=Set<Int>()
+            let x0=Int((center-3*scale)*pixelScale)
+            let x1=Int((center+54*scale)*pixelScale)
+            let y0=rep.pixelsHigh-Int((DockWinterLayout.base+upper*scale)*rowScale)
+            let y1=rep.pixelsHigh-Int((DockWinterLayout.base+lower*scale)*rowScale)
+            for y in max(0,y0)..<min(rep.pixelsHigh,y1) {
+                for x in max(0,x0)..<min(rep.pixelsWide,x1) {
+                    guard let c=bitmap.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                          c.alphaComponent>0.14,c.redComponent>0.73,c.greenComponent>0.76,
+                          c.blueComponent>0.81 else { continue }
+                    result.insert(y*rep.pixelsWide+x)
+                }
+            }
+            return result
+        }
+        let moaiScale = min(0.90,max(0.32,(dock.frame.width-108)*0.09/67))
+        let startSmoke=smokePixels(rep)
+        let startMoaiSmoke=smokePixels(rep,center:centers[1],scale:moaiScale,lower:73)
+        let highCottageSmoke=smokePixels(rep,lower:89)
+        let highMoaiSmoke=smokePixels(rep,center:centers[1],scale:moaiScale,lower:103)
+        guard startSmoke.count>Int(80*smokeScale*pixelScale),
+              startMoaiSmoke.count>Int(60*moaiScale*pixelScale),
+              highCottageSmoke.count>=20,highMoaiSmoke.count>=20
+        else { finish("a chimney plume was not visible above its roof") }
+
+        // Snowman caps must be present above the bank at their spaced positions.
+        for figure in snowfolk {
+            let mid=Int(figure.x*pixelScale), pad=max(2,Int(7*figure.scale*pixelScale))
+            let from=max(0,rep.pixelsHigh-Int((DockWinterLayout.base+figure.setback+44*figure.scale)*rowScale))
+            let to=min(rep.pixelsHigh,rep.pixelsHigh-Int((DockWinterLayout.base+figure.setback+37*figure.scale)*rowScale))
+            guard from<to,
+                  (from..<to).contains(where:{ y in
+                      (max(0,mid-pad)..<min(rep.pixelsWide,mid+pad)).contains { x in
+                          guard let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB) else { return false }
+                          return c.alphaComponent>0.72 && c.redComponent>0.6 && c.greenComponent<0.55
+                      }
+                  }) else { finish("a decorative snowman cap is missing") }
+        }
+        let mounts=DockWinterView.bucketHandleLights
+        let scaleUnit=min(0.90,max(0.32,(dock.frame.width-108)*0.09/67))
+        let lightCycle=(0...120).map { DockWinterView.bucketLightPulse(index:0,at:Double($0)*0.04) }
+        guard DockWinterView.bucketBulbDiameter>=4.2, lightCycle.max()==1, lightCycle.min()==0,
+              mounts.count==11,Set(mounts.map(\.tint)).count==4,
+              mounts.filter({ $0.tint==0 }).count==6,
+              let blink=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds)
+        else { finish("bucket lights lack red-led color variety") }
+        for n in 1...14 { dockView.advance(at:Double(n)*0.055,density:150) }
+        dockView.cacheDisplay(in:dockView.bounds,to:blink)
+        guard startSmoke.symmetricDifference(smokePixels(blink)).count>Int(35*smokeScale*pixelScale),
+              startMoaiSmoke.symmetricDifference(smokePixels(blink,center:centers[1],scale:moaiScale,lower:73)).count>Int(20*moaiScale*pixelScale)
+        else { finish("one or more rendered chimney plumes did not move over time") }
+        let changes=mounts.filter { mount in
+            let cx=Int((centers[4]+mount.x*scaleUnit)*pixelScale)
+            let cy=rep.pixelsHigh-Int((DockWinterLayout.base+mount.y*scaleUnit)*rowScale)
+            return (-2...2).contains { dy in
+                (-2...2).contains { dx in
+                    let x=cx+dx,y=cy+dy
+                    guard cols.contains(x),rows.contains(y),
+                          let a=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                          let b=blink.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                          a.alphaComponent>0.6,b.alphaComponent>0.6 else { return false }
+                    return abs(a.redComponent-b.redComponent)+abs(a.greenComponent-b.greenComponent)+abs(a.blueComponent-b.blueComponent)>0.58
+                }
+            }
+        }.count
+        guard changes>=7 else { finish("bucket handle bulbs did not visibly twinkle with strong contrast") }
+        let firstOrbit=DockWinterView.hotDogIngredients(at:0)
+        let nextOrbit=DockWinterView.hotDogIngredients(at:0.77)
+        let extremes=firstOrbit.map(\.depth)
+        guard Set(firstOrbit.map(\.kind))==Set(0..<7),extremes == extremes.sorted(),
+              firstOrbit.allSatisfy({ ingredient in
+                  nextOrbit.contains(where:{ $0.kind==ingredient.kind && hypot($0.x-ingredient.x,$0.y-ingredient.y)>10 })
+              }) else { finish("hot dog ingredients did not follow a moving, depth-sorted orbit") }
+        let hotY=DockWinterView.hotDogCenter(base:DockWinterLayout.base,scale:scaleUnit,width:windWidth,time:0)
+        guard hotY-20*scaleUnit>DockWinterLayout.base+60*scaleUnit,
+              hotY+23*scaleUnit<dockView.bounds.height else { finish("hot dog orbit clips the Bucket roof or overlay") }
+        func dotPixels(_ frame: NSBitmapImageRep, warm: Bool, outerOnly: Bool) -> Set<Int> {
+            let left=max(0,Int((centers[4]-38*scaleUnit)*pixelScale))
+            let right=min(frame.pixelsWide,Int((centers[4]+38*scaleUnit)*pixelScale)+1)
+            let top=max(0,frame.pixelsHigh-Int((hotY+23*scaleUnit)*rowScale))
+            let bottom=min(frame.pixelsHigh,frame.pixelsHigh-Int((hotY-23*scaleUnit)*rowScale)+1)
+            var spots=Set<Int>()
+            for y in top..<bottom {
+                for x in left..<right {
+                    if outerOnly && abs(CGFloat(x)/pixelScale-centers[4])<25*scaleUnit { continue }
+                    guard let c=frame.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                          c.alphaComponent>0.83, max(c.redComponent,c.greenComponent,c.blueComponent)
+                              - min(c.redComponent,c.greenComponent,c.blueComponent)>0.23
+                    else { continue }
+                    if !warm || (c.redComponent>0.75 && c.blueComponent<0.65 && c.greenComponent>0.33) {
+                        spots.insert(y*frame.pixelsWide+x)
+                    }
+                }
+            }
+            return spots
+        }
+        guard dotPixels(rep,warm:true,outerOnly:false).count>Int(130*scaleUnit*pixelScale),
+              dotPixels(rep,warm:false,outerOnly:true).symmetricDifference(dotPixels(blink,warm:false,outerOnly:true)).count>Int(17*scaleUnit*pixelScale)
+        else { finish("glowing hot dog or orbiting ingredients did not visibly render") }
+        let demoTimes:[CGFloat]=[0.85,5.85,10.85]
+        let tricks=demoTimes.map { DockWinterView.jugglingProps(at:$0) }
+        let spongeY=DockWinterView.jugglerCenter(base:DockWinterLayout.base,scale:scaleUnit,time:0)
+        let cashY=DockWinterView.moneyBagCenter(base:DockWinterLayout.base,scale:DockWinterView.shopScale(scaleUnit),time:0)
+        guard demoTimes.map({ DockWinterView.jugglingAct(at:$0) }) == [0,1,2],
+              tricks.allSatisfy({ Set($0.map(\.kind)) == Set(0..<3) }),
+              tricks[0][0].angle != tricks[1][0].angle,
+              spongeY+37*scaleUnit<dockView.bounds.height else { finish("juggling rotation or trio of tricks is missing") }
+        func roofLight(_ x: CGFloat,_ y: CGFloat) -> CGFloat {
+            let xmin=max(0,Int((x-30*scaleUnit)*pixelScale))
+            let xmax=min(rep.pixelsWide,Int((x+30*scaleUnit)*pixelScale)+1)
+            let ymin=max(0,rep.pixelsHigh-Int((y+19*scaleUnit)*rowScale))
+            let ymax=min(rep.pixelsHigh,rep.pixelsHigh-Int((y-18*scaleUnit)*rowScale)+1)
+            var light: CGFloat=0
+            for row in ymin..<ymax {
+                for col in xmin..<xmax {
+                    if let c=rep.colorAt(x:col,y:row)?.usingColorSpace(.sRGB) {
+                        light+=c.alphaComponent*(0.2126*c.redComponent+0.7152*c.greenComponent+0.0722*c.blueComponent)
+                    }
+                }
+            }
+            return light
+        }
+        let cashLight=roofLight(centers[3],cashY)
+        let spongeLight=roofLight(centers[2],spongeY)
+        guard spongeLight>90,cashLight>90 else { finish("juggler or warm cash-bag glow missing") }
+        let sandyY=DockWinterView.sandyMedallionCenter(base:DockWinterLayout.base,scale:scaleUnit,width:windWidth,time:0)
+        let laterSandy=DockWinterView.sandyMedallionCenter(base:DockWinterLayout.base,scale:scaleUnit,width:windWidth,time:0.77)
+        let sandyLight=roofLight(centers[5],sandyY)
+        guard sandyY-20*scaleUnit>DockWinterLayout.base+53*scaleUnit,
+              sandyY+28*scaleUnit<dockView.bounds.height,abs(laterSandy-sandyY)>1.5,
+              sandyLight>100 else { finish("Sandy glow, rooftop clearance or bobbing missing") }
+        var flower=0
+        let fLeft=Int((centers[5]+4.5*scaleUnit)*pixelScale)
+        let fRight=Int((centers[5]+13*scaleUnit)*pixelScale)
+        let fTop=rep.pixelsHigh-Int((sandyY+21*scaleUnit)*rowScale)
+        let fBottom=rep.pixelsHigh-Int((sandyY+11*scaleUnit)*rowScale)
+        for y in fTop..<fBottom {
+            for x in fLeft..<fRight {
+                if let pixel=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),pixel.alphaComponent>0.83,
+                   pixel.redComponent>0.82,pixel.blueComponent>0.45,pixel.greenComponent<0.64 { flower+=1 }
+            }
+        }
+        guard flower>=3 else { finish("Sandy signature pink helmet flower missing") }
+        let squidX=centers[1]+DockWinterView.squidRoofShift*scaleUnit
+        let squidY=DockWinterView.squidRoofCenter(base:DockWinterLayout.base,scale:scaleUnit,time:0)
+        let growth=DockWinterView.squidBubbles(at:0.45)
+        let drifting=DockWinterView.squidBubbles(at:0.95)
+        let bursting=DockWinterView.squidBubbles(at:0.79)
+        guard growth.contains(where: { $0.x >= -18 && $0.radius>=2 }),
+              drifting.contains(where:{ $0.x < -30 && $0.y>11 }),
+              bursting.contains(where:{ $0.pop>0 }),
+              squidY+36*scaleUnit<dockView.bounds.height,
+              roofLight(squidX,squidY)>130
+        else { finish("Squidward bubble launch, float, burst or rendered rooftop figure missing") }
+
+
+
+
+        if let preview=ProcessInfo.processInfo.environment["NANOER_DOCK_TEST_PREVIEW"],
+           let png=blink.representation(using:.png,properties:[:]) {
+            try? png.write(to:URL(fileURLWithPath:preview+".lit.png"),options:.atomic)
+        }
+
+        // Every planned group must actually have a green fir in the image.
+        let drawn=Set(planted.filter { tree in
+            let center=Int(tree.x*pixelScale), radius=max(2,Int(7*tree.scale*pixelScale))
+            let lower=max(0,rep.pixelsHigh-Int((DockWinterLayout.base+26*tree.scale+1)*rowScale))
+            let upper=min(rep.pixelsHigh,rep.pixelsHigh-Int((DockWinterLayout.base+6*tree.scale+1)*rowScale))
+            return lower<upper && (lower..<upper).contains { y in
+                (max(0,center-radius)..<min(rep.pixelsWide,center+radius)).contains { x in
+                    guard let color=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB) else { return false }
+                    return color.alphaComponent>0.8 && color.greenComponent>color.redComponent+0.1 &&
+                           color.greenComponent>color.blueComponent+0.035
+                }
+            }
+        }.map { $0.family })
+        guard drawn == Set(planted.map { $0.family }) else { finish("one or more fir tree groups were not painted") }
+        for figures in [melt.filter({$0.x<22}),melt.filter({$0.x>seam.width-22})] {
+            let dripsShown=figures.filter { thread in
+                let cx=Int((thread.x+thread.tilt*0.62)*pixelScale)
+                let cy=rep.pixelsHigh-Int((thread.seam-thread.drop*0.72)*rowScale)
+                return (-1...1).contains { dy in
+                    (-1...1).contains { dx in
+                        let x=cx+dx,y=cy+dy
+                        return rows.contains(y) && cols.contains(x) && (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.32
+                    }
+                }
+            }.count
+            guard dripsShown>=2 else { finish("one corner did not render thin melting tongues below the seam") }
+        }
+        for part in 1...39 {
+            let x=dock.frame.width*CGFloat(part)/40
+            let seamY=DockWinterLayout.seamHeight(at:x,width:dock.frame.width)
+            let fall=DockWinterLayout.meltHemDepth(at:x,width:dock.frame.width)
+            let px=Int(x*pixelScale),py=rep.pixelsHigh-Int((seamY-fall+1.5)*rowScale)
+            guard cols.contains(px),rows.contains(py),(rep.colorAt(x:px,y:py)?.alphaComponent ?? 0)>0.28
+            else { finish("melt hem did not render continuously through the entire Dock") }
+        }
+        // Above each sprite's snowbank, require a real colored building, not just white flakes.
+        let fromY=max(0,rep.pixelsHigh-Int((DockWinterLayout.base+34)*rowScale))
+        let toY=min(rep.pixelsHigh,rep.pixelsHigh-Int((DockWinterLayout.base+8)*rowScale))
+        guard fromY<toY, centers.allSatisfy({ cx in
+            let px=Int(cx*pixelScale), half=max(3,Int(10*pixelScale))
+            return (fromY..<toY).contains { y in
+                (max(0,px-half)..<min(rep.pixelsWide,px+half)).contains { x in
+                    guard let c=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),c.alphaComponent>0.9 else { return false }
+                    return max(c.redComponent,c.greenComponent,c.blueComponent)-min(c.redComponent,c.greenComponent,c.blueComponent)>0.16
+                }
+            }
+        }) else { finish("one or more Dock buildings did not render") }
         let ends=[1,rep.pixelsWide-2]
         guard ends.allSatisfy({ x in rows.contains(where:{ y in (rep.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.45 }) })
         else { finish("snow does not meet both Dock edges") }
+        if let preview=ProcessInfo.processInfo.environment["NANOER_DOCK_TEST_PREVIEW"] {
+            dockView.protectWindows([],frame:dock.frame)
+            for tick in 15...87 { dockView.advance(at:Double(tick)*0.055,density:150) }
+            if let windy=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds) {
+                dockView.cacheDisplay(in:dockView.bounds,to:windy)
+                if let png=windy.representation(using:.png,properties:[:]) {
+                    try? png.write(to:URL(fileURLWithPath:preview+".gust.png"),options:.atomic)
+                }
+            }
+        }
+        if let preview=ProcessInfo.processInfo.environment["NANOER_DOCK_TEST_PREVIEW"] {
+            for n in 0...7 { dockView.advance(at:64.4+Double(n)*0.055,density:150) }
+            if let reverse=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds) {
+                dockView.cacheDisplay(in:dockView.bounds,to:reverse)
+                if let png=reverse.representation(using:.png,properties:[:]) {
+                    try? png.write(to:URL(fileURLWithPath:preview+".reverse.png"),options:.atomic)
+                }
+            }
+        }
         toggleDockWinter();guard dockStage==nil else { finish("Dock toggle did not hide the scene") }
         toggleDockWinter();guard dockStage != nil else { finish("Dock toggle did not restore the scene") }
         guard status.button != nil, status.length == NSStatusItem.squareLength, !edges.isEmpty else { finish("menu-bar edge unavailable") }
@@ -523,11 +1221,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard timer == nil, edges.isEmpty, status.button?.image != nil else { finish("pause did not clear edge") }
         toggleSnow()
         guard timer?.isValid == true, !edges.isEmpty else { finish("resume did not restore edge") }
-        guard Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String == "nanoerDong",
-              Bundle.main.object(forInfoDictionaryKey:"CFBundleName") as? String == "nanoerDong",
+        guard Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String == "蟹You發財💰",
+              status.menu?.items.first?.title == appName,
+              status.button?.toolTip == appName,
+              Bundle.main.object(forInfoDictionaryKey:"CFBundleName") as? String == appName,
               Bundle.main.bundleIdentifier == "org.annan.winterdesk",
               NSApp.activationPolicy() == .regular,
-              let url=Bundle.main.url(forResource:"Caishen",withExtension:"icns"),
+              let url=Bundle.main.url(forResource:"KrabsCash",withExtension:"icns"),
               NSImage(contentsOf:url)?.isValid == true,
               applicationDockMenu(NSApp)?.items.count == 6 else { finish("missing Dock integration") }
         guard !fields.isEmpty, fields.allSatisfy({ $0.isVisible && $0.ignoresMouseEvents && currentFields.contains($0.frame) }),
@@ -571,10 +1271,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switcher.performClick(nil)
         guard snow, !edges.isEmpty, !fields.isEmpty else { finish("panel resume failed") }
         toggleVideoScene()
-        guard let frostField=fields.first, let frostView=frostField.contentView as? SnowfallView, let frost=frostView.frost
+        guard let frostField=frostFields.first, let frostView=frostField.contentView as? SnowfallView, let frost=frostView.frost,
+              let background=fields.first, let particleView=background.contentView as? SnowfallView,
+              background.level.rawValue<Int(CGWindowLevelForKey(.normalWindow)),
+              frostField.level.rawValue>Int(CGWindowLevelForKey(.normalWindow)),
+              frostView.snapshot().isEmpty,particleView.frost==nil
         else { finish("window decoration not available") }
-        guard !NSApp.windows.contains(where: { $0.isVisible && $0.level.rawValue < 0 })
-        else { finish("unexpected wallpaper overlay") }
         guard let screen=NSScreen.screens.first else { finish("test screen missing") }
         let fixture=NSWindow(contentRect:CGRect(x:screen.frame.midX-190,y:screen.frame.midY-130,width:380,height:195),
                              styleMask:[.titled,.closable],backing:.buffered,defer:false)
@@ -594,6 +1296,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 finish("window geometry not detected: status=\(fixture.isVisible) layer=\(String(describing:os?[kCGWindowLayer as String])) bounds=\(String(describing:os?[kCGWindowBounds as String])) snowField=\(frostField.frame)")
             }
             guard frost.hasSnowman, frost.bankDepth(on:id)>=2.7 else { finish("new window lacked instant snow") }
+            guard frost.wrapsCorners(on:id) else { finish("real app window corners are not wrapped") }
+            let clock=ProcessInfo.processInfo.systemUptime-startTime
+            refreshAirborneProtection(at:clock,force:true)
+            let center=CGPoint(x:fixture.frame.midX-background.frame.minX,y:fixture.frame.midY-background.frame.minY)
+            let records=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
+            func index(_ w: NSWindow) -> Int? {
+                records.firstIndex { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == w.windowNumber }
+            }
+            guard let bg=index(background),let app=index(fixture),let fg=index(frostField),fg<app,app<bg,
+                  !particleView.snowRegionContains(center) else {
+                finish("real window is not in front of particles, or its interior is not protected: background=\(String(describing:index(background))), app=\(String(describing:index(fixture))), foreground=\(String(describing:index(frostField)))")
+            }
+
             let previousX=frost.snowmanPosition().x
             let oldDepth=frost.bankDepth(on:id)
             for _ in 0..<15 { _=frost.catchFlake(x:ledge.midX,from:ledge.minY+4,to:ledge.minY-2) }
@@ -611,7 +1326,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                    abs(frost.snowmanPosition().x-(updated.minX+updated.width*0.64))<2 {
                     fixture.orderOut(nil); self.panel?.orderOut(nil)
                     self.toggleVideoScene()
-                    guard frostView.frost==nil else { finish("exiting scene did not clear window effects") }
+                    guard self.frostFields.isEmpty, !self.fields.isEmpty else {
+                        finish("exiting scene did not clear only window effects")
+                    }
                     finish()
                 }
                 if n<6 { DispatchQueue.main.asyncAfter(deadline:.now()+0.19) { verifyMoved(n+1) }; return }
@@ -655,7 +1372,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             removeFields()
         }
         let m=NSMenu()
-        let title=NSMenuItem(title:"nanoerDong",action:nil,keyEquivalent:"")
+        let title=NSMenuItem(title:appName,action:nil,keyEquivalent:"")
         m.addItem(title);m.addItem(.separator())
         m.addItem(item("打开控制面板",#selector(showControls)))
         m.addItem(item("窗沿灯：\(["关闭","彩色闪灯","暖白闪灯"][lightsMode])",#selector(toggleLights)))

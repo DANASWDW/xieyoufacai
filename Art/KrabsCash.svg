@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="ocean" x1="0" y1="0" x2="0.85" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#265d75"/><stop offset=".53" stop-color="#153e56"/><stop offset="1" stop-color="#101c36"/>
+    </linearGradient>
+    <radialGradient id="light" cx=".5" cy=".69" r=".48">
+      <stop stop-color="#f3ac39" stop-opacity=".42"/><stop offset="1" stop-color="#f3ac39" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="red" x2=".18" y2="1">
+      <stop stop-color="#ff8b66"/><stop offset=".38" stop-color="#ef4544"/><stop offset="1" stop-color="#a0193b"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".42" y2="1">
+      <stop stop-color="#ff9f7a"/><stop offset=".43" stop-color="#fc5f52"/><stop offset="1" stop-color="#ca2747"/>
+    </linearGradient>
+    <linearGradient id="shirt" x2="0" y2="1">
+      <stop stop-color="#79dbf6"/><stop offset="1" stop-color="#2380bc"/>
+    </linearGradient>
+    <linearGradient id="bag" x2=".5" y2="1">
+      <stop stop-color="#fff0a1"/><stop offset=".45" stop-color="#ffd359"/><stop offset="1" stop-color="#e78c22"/>
+    </linearGradient>
+    <linearGradient id="eye" x2="0" y2="1">
+      <stop stop-color="#fffbe6"/><stop offset=".67" stop-color="#e9f4b3"/><stop offset="1" stop-color="#b4da75"/>
+    </linearGradient>
+    <clipPath id="tile"><rect x="14" y="14" width="228" height="228" rx="53"/></clipPath>
+  </defs>
+  <rect x="16" y="18" width="224" height="226" rx="52" fill="#0a1428" opacity=".64"/>
+  <g clip-path="url(#tile)">
+    <rect x="14" y="14" width="228" height="228" rx="53" fill="url(#ocean)"/>
+    <rect x="14" y="14" width="228" height="228" fill="url(#light)"/>
+    <path d="M8 186 Q63 166 127 197 T257 190 V249 H8Z" fill="#10263f" opacity=".35"/>
+    <path d="M22 92 Q84 70 127 82 T238 70 M26 207 Q88 188 128 204 T237 196" fill="none" stroke="#92e4ef" stroke-width="2.2" opacity=".11"/>
+    <g fill="none" stroke="#9ee3f1" stroke-width="2.1" opacity=".4">
+      <circle cx="53" cy="86" r="7"/><circle cx="45" cy="66" r="3.2"/><circle cx="209" cy="98" r="6.1"/>
+    </g>
+    <g fill="#ffde79">
+      <path d="M64 101l2.6 7.4 7.4 2.6-7.4 2.6-2.6 7.4-2.6-7.4-7.4-2.6 7.4-2.6z" opacity=".88"/>
+      <path d="M192 61l2.2 5.8 5.8 2.2-5.8 2.2-2.2 5.8-2.2-5.8-5.8-2.2 5.8-2.2z" opacity=".85"/>
+      <circle cx="183" cy="89" r="2.3"/>
+    </g>
+    <ellipse cx="128" cy="214" rx="83" ry="15" fill="#09162a" opacity=".59"/>
+    <g stroke="#19243d" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M92 133 Q78 126 67 140 L53 155 Q63 173 80 177 L87 204 Q127 220 169 204 L177 176 Q193 170 203 154 L188 140 Q179 131 162 134Z" fill="url(#shirt)"/>
+      <path d="M83 194 Q128 207 173 193 L171 210 Q128 221 85 208Z" fill="#264f89"/>
+      <path d="M97 138 L106 157 125 149 115 137 M160 137 L150 157 133 149 143 136" fill="#b3eff7" stroke-width="3.6"/>
+      <path d="M101 109 Q92 96 84 95 L72 104 82 119Z M152 109 Q163 96 172 95 L183 105 173 119Z" fill="url(#red)" stroke-width="4.2"/>
+      <path d="M107 101 Q101 82 99 60 M150 101 Q154 82 156 58" fill="none" stroke="#193245" stroke-width="16"/>
+      <path d="M107 101 Q101 82 99 60 M150 101 Q154 82 156 58" fill="none" stroke="#f56155" stroke-width="10"/>
+      <path d="M89 104 Q97 88 128 88 Q159 87 169 104 Q179 121 163 136 Q149 146 128 147 Q104 148 91 137 Q76 124 89 104Z" fill="url(#face)"/>
+      <ellipse cx="100.5" cy="59" rx="14.5" ry="22" transform="rotate(-8 100.5 59)" fill="url(#eye)" stroke-width="4"/>
+      <ellipse cx="154.5" cy="58" rx="14.5" ry="22.5" transform="rotate(7 154.5 58)" fill="url(#eye)" stroke-width="4"/>
+      <path d="M102 36 l3 7M145 36l-2 7" fill="none" stroke="#ffeaae" stroke-width="2.1" opacity=".64"/>
+      <path d="M125 107 Q139 102 147 108 Q143 116 129 114" fill="#ffac80" stroke="#ae374e" stroke-width="2.1"/>
+      <path d="M102 116 Q128 124 154 114 Q151 135 130 138 Q110 139 102 116Z" fill="#5b1236" stroke-width="3.1"/>
+      <path d="M105 118 Q130 126 151 116 Q150 123 146 125 Q127 130 111 126Z" fill="#fff6df" stroke="none"/>
+      <path d="M119 134 Q130 128 139 133 Q129 138 119 134Z" fill="#fa7a84" stroke="none"/>
+    </g>
+    <g fill="#1b263b">
+      <ellipse cx="104.6" cy="61" rx="5.1" ry="9"/><ellipse cx="154.2" cy="59.5" rx="5.1" ry="9"/>
+    </g>
+    <g fill="#fff" opacity=".92"><ellipse cx="103.1" cy="57.8" rx="1.7" ry="2.5"/><ellipse cx="152.8" cy="56.5" rx="1.7" ry="2.5"/></g>
+    <g fill="#ffb28c" opacity=".70"><ellipse cx="94" cy="111" rx="5.7" ry="3"/><ellipse cx="161" cy="107" rx="5.7" ry="3"/></g>
+    <!-- High-contrast tied pouch and a vector dollar glyph, readable at small sizes. -->
+    <g stroke="#713b28" stroke-width="4.7" stroke-linejoin="round">
+      <path d="M115 155 L107 141 Q112 137 121 142 L132 137 L139 142 150 139 143 154Z" fill="url(#bag)"/>
+      <path d="M114 154 Q103 160 92 175 Q81 189 86 202 Q92 219 128 221 Q163 221 172 205 Q176 192 165 178 Q155 163 142 154Z" fill="url(#bag)"/>
+      <path d="M112 153 Q128 157 145 152" fill="none" stroke="#8a4b29" stroke-width="5.7" stroke-linecap="round"/>
+      <path d="M111 152 Q128 155 144 151" fill="none" stroke="#fff1b2" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M111 166 Q101 172 97 184" fill="none" stroke="#fff1ad" stroke-width="4.5" stroke-linecap="round" opacity=".75"/>
+      <path d="M141 175 Q135 171 127 171 Q115 171 115 178 Q115 185 129 187 Q142 189 142 196 Q142 206 128 206 Q118 206 111 201 M128 166 V210" fill="none" stroke="#6f3827" stroke-width="5.9" stroke-linecap="round"/>
+      <path d="M103 210 Q126 221 153 209" fill="none" stroke="#b5652d" stroke-width="2.5" stroke-linecap="round" opacity=".68"/>
+    </g>
+    <!-- Both claws sit in front of the sack, with the tips wrapped around it. -->
+    <g fill="url(#red)" stroke="#341b34" stroke-width="4.8" stroke-linejoin="round">
+      <path d="M48 172 Q51 154 65 148 Q76 144 83 151 Q92 159 94 169 Q99 165 104 168 Q109 172 106 182 Q102 194 91 201 Q71 211 57 198 Q47 187 48 172Z"/>
+      <path d="M208 172 Q204 154 190 148 Q179 144 172 151 Q162 159 162 169 Q156 165 151 168 Q146 172 149 182 Q152 194 164 201 Q184 211 199 198 Q209 187 208 172Z"/>
+    </g>
+    <g fill="none" stroke-linecap="round">
+      <path d="M91 169 Q89 176 81 180 M164 169 Q166 176 174 180" stroke="#a02441" stroke-width="3.6"/>
+      <path d="M56 169 Q60 156 70 154 M198 169 Q194 156 184 154" stroke="#ff9c79" stroke-width="3.6" opacity=".91"/>
+    </g>
+    <g fill="#fff3b5">
+      <path d="M37 151l1.7 4.6 4.8 1.6-4.8 1.6-1.7 4.7-1.6-4.7-4.8-1.6 4.8-1.6z"/>
+      <path d="M218 127l2.4 6.3 6.3 2.4-6.3 2.4-2.4 6.3-2.4-6.3-6.3-2.4 6.3-2.4z"/>
+    </g>
+  </g>
+  <rect x="15" y="15" width="226" height="226" rx="52" fill="none" stroke="#b4ebed" stroke-opacity=".38" stroke-width="2"/>
+</svg>

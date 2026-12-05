@@ -38,31 +38,68 @@ enum SnowProfile {
         return radius-sqrt(max(0,radius*radius-axis*axis))
     }
 
-    static func wrapped(_ depths:[CGFloat], at rect:CGRect, radius:CGFloat=16, overlap:CGFloat=9, lift:CGFloat=0)->CGPath {
+    struct EndFit {
+        let closeInset: CGFloat
+        let exposedCap: CGFloat
+        let blendWidth: CGFloat
+    }
+
+    static func wrapped(_ depths:[CGFloat], at rect:CGRect, radius:CGFloat=16, overlap:CGFloat=9, lift:CGFloat=0,
+                        roundLeft:Bool=true, roundRight:Bool=true, rimOnly:Bool=false,endFit:EndFit?=nil)->CGPath {
         let p=CGMutablePath()
         guard depths.count>1,rect.width>radius*2 else { return p }
         let steps=(0..<depths.count).map{ rect.width*CGFloat($0)/CGFloat(depths.count-1) }
-        let corners=(0...16).flatMap{ i -> [CGFloat] in
-            let x=radius*CGFloat(i)/16
-            return [x,rect.width-x]
+        let detail=endFit==nil ? 16 : 48
+        let corners=(0...detail).flatMap{ i -> [CGFloat] in
+            let x=radius*CGFloat(i)/CGFloat(detail)
+            return (roundLeft ? [x] : []) + (roundRight ? [rect.width-x] : [])
         }
-        let xs=Set(steps+corners).sorted()
-        func base(_ x:CGFloat)->CGFloat { rect.minY-lowerAtCorner(x,width:rect.width,radius:radius)+lift }
+        let blends: [CGFloat] = endFit.map { fit in
+            (0...16).flatMap { i -> [CGFloat] in
+                let start=radius*0.82
+                let local=start+(min(fit.blendWidth,rect.width*0.5)-start)*CGFloat(i)/16
+                return (roundLeft ? [local] : []) + (roundRight ? [rect.width-local] : [])
+            }
+        } ?? []
+        let xs=Set(steps+corners+blends).sorted()
+        func mix(_ x:CGFloat)->CGFloat {
+            guard let fit=endFit else { return 1 }
+            let distance=min(roundLeft ? x : .infinity,roundRight ? rect.width-x : .infinity)
+            let start=radius*0.82
+            let end=max(start+1,min(fit.blendWidth,rect.width*0.5))
+            let k=min(1,max(0,(distance-start)/(end-start)))
+            return k*k*(3-2*k)
+        }
+        func inset(_ x:CGFloat)->CGFloat {
+            guard let fit=endFit else { return overlap }
+            return fit.closeInset+(overlap-fit.closeInset)*mix(x)
+        }
+        func base(_ x:CGFloat)->CGFloat {
+            let rounded=(roundLeft && x<radius) || (roundRight && x>rect.width-radius)
+            let shadowLift=endFit==nil ? lift : lift*(0.50+0.50*mix(x))
+            return rect.minY-(rounded ? lowerAtCorner(x,width:rect.width,radius:radius) : 0)+shadowLift
+        }
         func height(_ x:CGFloat)->CGFloat {
             let i=x/rect.width*CGFloat(depths.count-1)
             let a=min(depths.count-1,Int(i)), b=min(depths.count-1,a+1)
-            return max(1.15,depths[a]+(depths[b]-depths[a])*(i-CGFloat(a)))
+            let snow=max(1.15,depths[a]+(depths[b]-depths[a])*(i-CGFloat(a)))
+            guard let fit=endFit else { return snow }
+            let edge=min(snow,fit.exposedCap)
+            return edge+(snow-edge)*mix(x)
         }
-        p.move(to:CGPoint(x:rect.minX,y:base(0)-overlap))
         let top=xs.map{CGPoint(x:rect.minX+$0,y:base($0)+height($0))}
-        p.addLine(to:top[0])
+        if rimOnly { p.move(to:top[0]) } else {
+            p.move(to:CGPoint(x:rect.minX,y:base(0)-inset(0)))
+            p.addLine(to:top[0])
+        }
         for i in 1..<top.count {
             let a=top[i-1],b=top[i]
             p.addQuadCurve(to:CGPoint(x:(a.x+b.x)/2,y:(a.y+b.y)/2),control:a)
         }
         p.addLine(to:top[top.count-1])
+        if rimOnly { return p }
         for x in xs.reversed() {
-            p.addLine(to:CGPoint(x:rect.minX+x,y:base(x)-overlap))
+            p.addLine(to:CGPoint(x:rect.minX+x,y:base(x)-inset(x)))
         }
         p.closeSubpath()
         return p

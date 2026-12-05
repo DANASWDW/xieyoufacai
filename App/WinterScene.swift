@@ -1,9 +1,29 @@
 import AppKit
 import QuartzCore
 
-struct IceLedge {
+struct IceLedge: Equatable {
     let id: UInt32
     let rect: CGRect
+    let radius: CGFloat
+    let roundLeft: Bool
+    let roundRight: Bool
+    let visibleTop: [ClosedRange<CGFloat>]
+    let visibleSnow: [CGRect]
+
+    var mainSpan: ClosedRange<CGFloat>? { visibleTop.max { $0.upperBound-$0.lowerBound < $1.upperBound-$1.lowerBound } }
+    var hasClearRoad: Bool { visibleTop.count==1 && mainSpan == rect.minX...rect.maxX }
+    func edge(at x: CGFloat) -> CGFloat {
+        let v=x-rect.minX
+        let rounded=(roundLeft && v<radius) || (roundRight && v>rect.width-radius)
+        return rect.minY-(rounded ? SnowProfile.lowerAtCorner(v,width:rect.width,radius:radius) : 0)
+    }
+    func contour(_ depths: [CGFloat], lift: CGFloat=0, rimOnly: Bool=false) -> CGPath {
+        SnowProfile.wrapped(depths,at:rect,radius:radius,overlap:7,lift:lift,
+                            roundLeft:roundLeft,roundRight:roundRight,rimOnly:rimOnly)
+    }
+    func exposed(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        visibleSnow.contains { x >= $0.minX && x <= $0.maxX && y >= $0.minY && y <= $0.maxY }
+    }
 }
 
 enum WindowLedges {
@@ -13,14 +33,14 @@ enum WindowLedges {
         let rect: CGRect
     }
 
-    static func visible(in frame: CGRect, testWindow: UInt32?) -> [IceLedge] {
+    static func screenWindows(in frame: CGRect, testWindow: UInt32? = nil) -> [Window] {
         guard let primary=NSScreen.screens.first else { return [] }
         let records=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
         let own=Int(ProcessInfo.processInfo.processIdentifier)
         let normal=Int(CGWindowLevelForKey(.normalWindow))
         let accepted=Set([normal,Int(CGWindowLevelForKey(.floatingWindow)),
                           Int(CGWindowLevelForKey(.modalPanelWindow)),Int(CGWindowLevelForKey(.utilityWindow))])
-        let candidates:[Window]=records.compactMap { w in
+        return records.compactMap { w in
             guard let level=w[kCGWindowLayer as String] as? Int,accepted.contains(level),
                   let id=(w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   ((w[kCGWindowOwnerPID as String] as? Int) != own || level==normal || id==testWindow),
@@ -31,7 +51,38 @@ enum WindowLedges {
             let rect=CGRect(x:q.minX-frame.minX,y:primary.frame.maxY-q.maxY-frame.minY,width:q.width,height:q.height)
             return Window(id:id,rect:rect)
         }
-        return project(candidates,size:frame.size,testWindow:testWindow)
+    }
+
+    static func visible(in frame: CGRect, testWindow: UInt32?) -> [IceLedge] {
+        project(screenWindows(in:frame,testWindow:testWindow),size:frame.size,testWindow:testWindow)
+    }
+
+    // These are AppKit desktop coordinates, not window pixels.
+    static func airborneMask(size: CGSize, origin: CGPoint, appWindows: [CGRect]) -> CGPath? {
+        let bounds=CGRect(origin:.zero,size:size)
+        var remaining=[bounds]
+        for window in appWindows {
+            let local=window.offsetBy(dx:-origin.x,dy:-origin.y).insetBy(dx:-1,dy:-1)
+            if local.intersects(bounds) {
+                remaining=remaining.flatMap { clip($0,excluding:local) }
+                if remaining.isEmpty { break }
+            }
+        }
+        guard remaining != [bounds] else { return nil }
+        let path=CGMutablePath()
+        for rect in remaining { path.addRect(rect) }
+        return path
+    }
+
+    private static func clip(_ a: CGRect, excluding b: CGRect) -> [CGRect] {
+        let cut=a.intersection(b)
+        guard !cut.isNull,!cut.isEmpty else { return [a] }
+        return [
+            CGRect(x:a.minX,y:a.minY,width:cut.minX-a.minX,height:a.height),
+            CGRect(x:cut.maxX,y:a.minY,width:a.maxX-cut.maxX,height:a.height),
+            CGRect(x:cut.minX,y:a.minY,width:cut.width,height:cut.minY-a.minY),
+            CGRect(x:cut.minX,y:cut.maxY,width:cut.width,height:a.maxY-cut.maxY)
+        ].filter { $0.width>0 && $0.height>0 }
     }
 
     static func project(_ ordered: [Window], size: CGSize, testWindow: UInt32? = nil) -> [IceLedge] {
@@ -46,24 +97,37 @@ enum WindowLedges {
             let y=min(rect.maxY,size.height-6)
             defer { cover.append(rect) }
             guard y>4,y>rect.minY+11 else { continue }
-            let left=max(1,rect.minX+4),right=min(size.width-1,rect.maxX-4)
-            guard right-left>18 else { continue }
+            let left=max(0,rect.minX), right=min(size.width,rect.maxX)
+            let width=right-left
+            guard width>18 else { continue }
+            let ledge=CGRect(x:left,y:y,width:width,height:1)
+            let topClipped=rect.maxY>y+0.5
+            let radius=min(18,max(6,min(rect.height*0.22,width*0.22)))
+            let roundLeft = !topClipped && abs(left-rect.minX)<0.5
+            let roundRight = !topClipped && abs(right-rect.maxX)<0.5
             var parts=[left...right]
+            // Reserve space for the curled ends and titlebar overlap, keeping the menu edge clear.
+            var visible=[CGRect(x:left,y:max(0,y-radius-11),width:width,
+                                height:min(size.height,y+18)-max(0,y-radius-11))]
             if window.id != testWindow {
-                for front in cover where front.minY<=y+1 && front.maxY>y-1 {
-                    parts=parts.flatMap { p in
-                        if p.upperBound<=front.minX || p.lowerBound>=front.maxX { return [p] }
-                        var rest: [ClosedRange<CGFloat>] = []
-                        if front.minX>p.lowerBound+12 { rest.append(p.lowerBound...front.minX) }
-                        if front.maxX<p.upperBound-12 { rest.append(front.maxX...p.upperBound) }
-                        return rest
+                for front in cover where front.intersects(CGRect(x:left,y:y-radius-11,width:width,height:radius+29)) {
+                    visible=visible.flatMap { clip($0,excluding:front) }
+                    if front.minY<=y+1 && front.maxY>y-1 {
+                        parts=parts.flatMap { p in
+                            if p.upperBound<=front.minX || p.lowerBound>=front.maxX { return [p] }
+                            var rest: [ClosedRange<CGFloat>] = []
+                            if front.minX>p.lowerBound+3 { rest.append(p.lowerBound...front.minX) }
+                            if front.maxX<p.upperBound-3 { rest.append(front.maxX...p.upperBound) }
+                            return rest
+                        }
                     }
+                    if visible.isEmpty || parts.isEmpty { break }
                 }
             }
-            if let longest=parts.max(by:{ ($0.upperBound-$0.lowerBound)<($1.upperBound-$1.lowerBound) }),
-               longest.upperBound-longest.lowerBound>17 {
-                let ledge=IceLedge(id:window.id,rect:CGRect(x:longest.lowerBound,y:y,width:longest.upperBound-longest.lowerBound,height:1))
-                if window.id == testWindow { result.insert(ledge,at:0) } else { result.append(ledge) }
+            if !parts.isEmpty,!visible.isEmpty {
+                let ice=IceLedge(id:window.id,rect:ledge,radius:radius,roundLeft:roundLeft,roundRight:roundRight,
+                                 visibleTop:parts,visibleSnow:visible)
+                if window.id == testWindow { result.insert(ice,at:0) } else { result.append(ice) }
             }
         }
         return result
@@ -75,6 +139,8 @@ final class FrostScene {
     private struct Bank {
         var ledge: IceLedge
         var depths: [CGFloat]
+        let layer: CALayer
+        let mask: CAShapeLayer
         let snow: CAShapeLayer
         let shine: CAShapeLayer
         let shade: CAShapeLayer
@@ -104,6 +170,14 @@ final class FrostScene {
     func snowmanPosition() -> CGPoint { man.position }
     func bankDepth(on id: UInt32) -> CGFloat { banks[id]?.depths.max() ?? 0 }
     func tracked(_ id: UInt32) -> CGRect? { banks[id]?.ledge.rect }
+    func wrapsCorners(on id: UInt32) -> Bool {
+        guard let bank=banks[id],let path=bank.snow.path else { return false }
+        let r=bank.ledge.rect
+        let x=r.minX+1.5,y=r.maxX-1.5
+        return bank.ledge.roundLeft && bank.ledge.roundRight
+            && path.contains(CGPoint(x:x,y:bank.ledge.edge(at:x)-3))
+            && path.contains(CGPoint(x:y,y:bank.ledge.edge(at:y)-3))
+    }
     func remove() { root.removeFromSuperlayer() }
 
     init(parent: CALayer) {
@@ -128,18 +202,23 @@ final class FrostScene {
         root.addSublayer(truck)
     }
 
-    func update(at now: Double, frame: CGRect, force: Bool=false) {
+    func update(at now: Double, frame: CGRect, force: Bool=false, desktopWindows: [WindowLedges.Window]?=nil) {
         var changed=false
         if force || now-lastScan>=WindowLedges.refreshInterval {
             lastScan=now
             CATransaction.begin();CATransaction.setDisableActions(true)
-            ledges=WindowLedges.visible(in:frame,testWindow:testWindow)
+            if let desktopWindows {
+                let local=desktopWindows.map {
+                    WindowLedges.Window(id:$0.id,rect:$0.rect.offsetBy(dx:-frame.minX,dy:-frame.minY))
+                }
+                ledges=WindowLedges.project(local,size:frame.size,testWindow:testWindow)
+            } else { ledges=WindowLedges.visible(in:frame,testWindow:testWindow) }
             root.frame=CGRect(origin:.zero,size:frame.size)
             let ids=Set(ledges.map(\.id))
             changed=Set(banks.keys) != ids
             for id in Array(banks.keys) where !ids.contains(id) {
                 if let gone=banks.removeValue(forKey:id) {
-                    for layer in [gone.shade,gone.snow,gone.shine,gone.ice]+gone.bulbs { layer.removeFromSuperlayer() }
+                    gone.layer.removeFromSuperlayer()
                     if (gone.depths.max() ?? 0)>2.5 {
                         for i in 0..<4 {
                             emitSnow(x:gone.ledge.rect.minX+gone.ledge.rect.width*CGFloat(i+1)/5,
@@ -150,7 +229,7 @@ final class FrostScene {
             }
             for ledge in ledges {
                 if var old=banks[ledge.id] {
-                    changed = changed || old.ledge.rect != ledge.rect
+                    changed = changed || old.ledge != ledge
                     old.ledge=ledge
                     banks[ledge.id]=old
                 } else {
@@ -169,12 +248,16 @@ final class FrostScene {
                         layer.shadowOffset = .zero
                         return layer
                     }
-                    for l in [shade,snow,shine,ice]+bulbs { root.addSublayer(l) }
+                    let layer=CALayer(),mask=CAShapeLayer()
+                    mask.fillColor=CGColor(gray:0,alpha:1)
+                    root.addSublayer(layer)
+                    for l in [shade,snow,shine,ice]+bulbs { layer.addSublayer(l) }
                     let starting=(0..<40).map { i in 2.7 + 1.9*abs(sin(CGFloat(i)*0.37+CGFloat(ledge.id%7))) }
-                    banks[ledge.id]=Bank(ledge:ledge,depths:starting,snow:snow,shine:shine,shade:shade,ice:ice,bulbs:bulbs)
+                    banks[ledge.id]=Bank(ledge:ledge,depths:starting,layer:layer,mask:mask,snow:snow,shine:shine,shade:shade,ice:ice,bulbs:bulbs)
                 }
             }
-            if let selected=ledges.first(where:{ $0.id == testWindow }) ?? ledges.first(where:{ $0.rect.maxY < frame.height-60 && $0.rect.width>90 }) {
+            if let selected=ledges.first(where:{ $0.id == testWindow && $0.hasClearRoad })
+                         ?? ledges.first(where:{ $0.rect.maxY < frame.height-60 && $0.rect.width>90 && $0.hasClearRoad }) {
                 focus=selected.id
                 let lx=selected.rect.minX+selected.rect.width*0.64
                 man.position=CGPoint(x:lx,y:selected.rect.minY+4)
@@ -189,15 +272,28 @@ final class FrostScene {
             for id in banks.keys {
                 guard let bank=banks[id] else { continue }
                 let r=bank.ledge.rect
-                bank.shade.path=SnowProfile.shape(bank.depths,at:r,lift:-1.75)
-                bank.snow.path=SnowProfile.shape(bank.depths,at:r)
-                bank.shine.path=SnowProfile.shape(bank.depths,at:r,lift:0.1)
+                bank.layer.frame=root.bounds
+                if bank.ledge.visibleSnow.count==1, let clear=bank.ledge.visibleSnow.first,
+                   clear.minX==r.minX && clear.maxX==r.maxX && clear.minY<=r.minY-bank.ledge.radius-9 &&
+                   clear.maxY>=min(root.bounds.maxY,r.minY+14) {
+                    bank.layer.mask=nil
+                } else {
+                    bank.mask.frame=bank.layer.bounds
+                    let visible=CGMutablePath()
+                    for rect in bank.ledge.visibleSnow { visible.addRect(rect) }
+                    bank.mask.path=visible
+                    bank.layer.mask=bank.mask
+                }
+                bank.shade.path=bank.ledge.contour(bank.depths,lift:-1.75)
+                bank.snow.path=bank.ledge.contour(bank.depths)
+                bank.shine.path=bank.ledge.contour(bank.depths,lift:0.1,rimOnly:true)
                 let icicles=CGMutablePath()
                 for (idx,depth) in bank.depths.enumerated() where depth>4 && idx%4==1 {
                     let x=r.minX+r.width*CGFloat(idx)/CGFloat(bank.depths.count-1)
-                    icicles.move(to:CGPoint(x:x-1.8,y:r.minY+1))
-                    icicles.addLine(to:CGPoint(x:x+1,y:r.minY-depth*0.85))
-                    icicles.addLine(to:CGPoint(x:x+2.0,y:r.minY+1))
+                    let y=bank.ledge.edge(at:x)
+                    icicles.move(to:CGPoint(x:x-1.8,y:y+1))
+                    icicles.addLine(to:CGPoint(x:x+1,y:y-depth*0.85))
+                    icicles.addLine(to:CGPoint(x:x+2.0,y:y+1))
                     icicles.closeSubpath()
                 }
                 bank.ice.path=icicles
@@ -210,7 +306,8 @@ final class FrostScene {
                         let dots=CGMutablePath()
                         let count=Int(r.width/21)
                         for i in 0..<count where i%3==kind {
-                            dots.addEllipse(in:CGRect(x:r.minX+10+CGFloat(i)*21,y:r.minY-4,width:4,height:5))
+                            let x=r.minX+10+CGFloat(i)*21
+                            dots.addEllipse(in:CGRect(x:x,y:bank.ledge.edge(at:x+2)-4,width:4,height:5))
                         }
                         lights.path=dots
                         lights.opacity=Float(0.78+0.20*sin(now*2.2+Double(kind)*2))
@@ -237,14 +334,14 @@ final class FrostScene {
            bank.ledge.rect.width>140 && (bank.depths.max() ?? 0)>7.6 && bank.depths.reduce(0,+)>155 {
             lap=Lap(id:id,started:now,lastBin:0)
         }
-        guard var pass=lap,var bank=banks[pass.id] else { lap=nil;truck.isHidden=true;return }
+        guard var pass=lap,var bank=banks[pass.id],bank.ledge.hasClearRoad else { lap=nil;truck.isHidden=true;return }
         let r=bank.ledge.rect
         let duration=WinterMotion.duration(distance:r.width,minimum:3.8)
         let progress=min(1,max(0,(now-pass.started)/duration))
         let idx=min(bank.depths.count-1,Int(progress*Double(bank.depths.count-1)))
         let x=r.minX+CGFloat(progress)*r.width
         CATransaction.begin();CATransaction.setDisableActions(true)
-        truck.isHidden=false;truck.position=CGPoint(x:x,y:r.minY+1.6)
+        truck.isHidden=false;truck.position=CGPoint(x:x,y:bank.ledge.edge(at:x)+1.6)
         var swept:CGFloat=0
         for i in pass.lastBin...max(pass.lastBin,idx) {
             swept+=max(0,bank.depths[i]-0.6)
@@ -288,7 +385,7 @@ final class FrostScene {
         var cleared:CGFloat=0
         for ledge in ledges {
             let r=ledge.rect
-            guard max(from.y,to.y)>=r.minY-6, min(from.y,to.y)<=r.minY+radius,
+            guard max(from.y,to.y)>=r.minY-ledge.radius-6, min(from.y,to.y)<=r.minY+radius,
                   max(from.x,to.x)>=r.minX-radius,min(from.x,to.x)<=r.maxX+radius,
                   var bank=banks[ledge.id] else { continue }
             let left=min(from.x,to.x)-radius*0.5
@@ -296,7 +393,9 @@ final class FrostScene {
             var moved:CGFloat=0
             for i in bank.depths.indices {
                 let x=r.minX+CGFloat(i)*r.width/CGFloat(bank.depths.count-1)
-                guard x>=left && x<=right else { continue }
+                let y=ledge.edge(at:x)
+                guard x>=left,x<=right,ledge.exposed(x,y),
+                      max(from.y,to.y)>=y-6,min(from.y,to.y)<=y+radius else { continue }
                 let amount=min(bank.depths[i],shovel ? 9 : min(2.7,length*0.14))
                 bank.depths[i]-=amount;moved+=amount
             }
@@ -344,12 +443,13 @@ final class FrostScene {
     }
 
     func catchFlake(x: CGFloat, from: CGFloat, to: CGFloat) -> CGFloat? {
-        for l in ledges where x>l.rect.minX && x<l.rect.maxX && from>=l.rect.minY && to<l.rect.minY {
-            guard var bank=banks[l.id] else { continue }
+        for l in ledges where x>l.rect.minX && x<l.rect.maxX {
+            let y=l.edge(at:x)
+            guard from>=y,to<y,l.exposed(x,y),var bank=banks[l.id] else { continue }
             let idx=min(bank.depths.count-1,Int((x-l.rect.minX)/l.rect.width*CGFloat(bank.depths.count)))
             SnowProfile.deposit(0.66,into:&bank.depths,bin:idx)
             banks[l.id]=bank
-            return l.rect.minY
+            return y
         }
         return nil
     }
