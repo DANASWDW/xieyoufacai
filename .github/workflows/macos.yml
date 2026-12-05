@@ -60,9 +60,19 @@ jobs:
         run: |
           set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS.txt)
+          verify_existing_release() {
+            local assets
+            assets="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')" || return 1
+            grep -Fxq "SHA256SUMS.txt" <<< "$assets" || return 1
+            local zip
+            for zip in dist/*.zip; do
+              grep -Fxq "$(basename "$zip")" <<< "$assets" || return 1
+            done
+            echo "An existing release already has the expected files. Nothing was overwritten."
+          }
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release already exists; refusing to overwrite a published version." >&2
-            exit 1
+            verify_existing_release
+          elif ! gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "蟹You發財💰 $TAG" --notes "macOS build from this tag. Ad hoc signed, not Apple notarized. Source and local build instructions are in the repository."; then
+            verify_existing_release
           fi
-          gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "蟹You發財💰 $TAG" --notes "macOS build from this tag. Ad hoc signed, not Apple notarized. Source and local build instructions are in the repository."
