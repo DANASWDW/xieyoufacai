@@ -14,7 +14,7 @@ STAGE="$(mktemp -d "$PWD/dist/.stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 APP="$STAGE/蟹You發財💰.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" App/main.swift App/ProjectRuntime.swift App/DockLettering.swift App/Season.swift App/Snowfall.swift App/WinterScene.swift App/DockWinter.swift App/DockResidents.swift App/DockCommerce.swift App/DockWeather.swift App/SnowProfile.swift -o "$APP/Contents/MacOS/xieyoufacai"
+xcrun swiftc -swift-version 5 -O -target "$ARCH-apple-macos13.0" App/main.swift App/ProjectRuntime.swift App/DockLettering.swift App/Season.swift App/Snowfall.swift App/WinterScene.swift App/DockWinter.swift App/DockResidents.swift App/DockCommerce.swift App/DockPatrick.swift App/DockWeather.swift App/SnowProfile.swift -o "$APP/Contents/MacOS/xieyoufacai"
 cp Art/WinterLullaby.wav "$APP/Contents/Resources/"
 ICONSET="$STAGE/KrabsCash.iconset"
 mkdir "$ICONSET"
@@ -33,8 +33,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>org.annan.winterdesk</string>
 <key>CFBundleExecutable</key><string>xieyoufacai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.10.1</string>
-<key>CFBundleVersion</key><string>50</string>
+<key>CFBundleShortVersionString</key><string>0.10.2</string>
+<key>CFBundleVersion</key><string>51</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>CFBundleIconFile</key><string>KrabsCash.icns</string>
 <key>NSHighResolutionCapable</key><true/>

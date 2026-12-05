@@ -150,7 +150,7 @@ struct DockCommerce {
         }
     }
     mutating func step(_ dt: CGFloat, layout: Layout, date: Date, elapsed: CGFloat, vehicle: Bool,
-                       avoid: Set<DockResident> = []) -> Bool {
+                       avoid: Set<DockResident> = [], pauseAdmissions: Bool = false) -> Bool {
         guard layout.width>=240 else { return false }
         if postal.due(at:date) { mailPending=min(mailPending+1,8) }
         if abs(width-layout.width)>0.5 || (width>=530) != (layout.width>=530) {
@@ -179,7 +179,7 @@ struct DockCommerce {
         }
         for side in DockBurgerClock.Side.allCases {
             let i=side.rawValue
-            guard groupSize[i]>0, elapsed>=nextMember[i] else { continue }
+            guard !pauseAdmissions,groupSize[i]>0, elapsed>=nextMember[i] else { continue }
             let slots=customers.filter { [.departing,.incoming,.joining,.line].contains($0.phase) }.count
             let left=side == .left
             if slots<cap,let (actor,home)=chooseCustomer(left:left,homes:homes,avoid:avoid) {
@@ -264,9 +264,9 @@ struct DockCommerce {
             trip.t+=dt
             if trip.t>=2*trip.timing(layout)+1.82 { poster=nil; mailed+=1 }
             else { poster=trip }
-        } else if mailPending>0,wave<28,let actor=choose(avoiding:avoid) {
+        } else if !pauseAdmissions,mailPending>0,wave<28,let actor=choose(avoiding:avoid) {
             mailPending-=1; poster=Poster(actor:actor)
         }
-        return wave<28 || !customers.isEmpty || poster != nil
+        return (!pauseAdmissions && wave<28) || !customers.isEmpty || poster != nil
     }
 }

@@ -110,7 +110,7 @@ struct DockNeighborhood {
     var actors: Set<DockResident> { Set(trips.flatMap { [$0.resident]+($0.host.map { [$0] } ?? []) }) }
 
     mutating func step(_ dt: CGFloat, centers: [CGFloat], width newWidth: CGFloat, vehicle: Bool,
-                       avoid: Set<DockResident> = []) -> Bool {
+                       avoid: Set<DockResident> = [], pauseAdmissions: Bool = false) -> Bool {
         now+=dt
         if abs(newWidth-width)>0.5 {
             trips.removeAll(); width=newWidth
@@ -124,6 +124,7 @@ struct DockNeighborhood {
             turn = .people; wave=0; nextDeparture=0.34; sawVehicle=false
         }
         guard !vehicle else { return false }
+        if pauseAdmissions { return !trips.isEmpty }
         wave+=dt
         if wave>7.0 {
             if trips.isEmpty { turn = .vehicle; return false }

@@ -480,7 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and two continuous visible chimney plumes, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, 17 red scarves, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two red-hat snowmen, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two red-hat snowmen, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, real window snowman tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -526,7 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               let dockView=dock.contentView as? DockWinterView,
               dock.frame.height==DockWinterLayout.height, DockWinterLayout.frame()==dock.frame,
               NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY + DockWinterLayout.base >= $0.visibleFrame.minY }),
-              DockWinterView.buildings == [.rock,.moai,.pineapple,.krab,.bucket,.dome,.cottage],
+              DockWinterView.buildings == [.rock,.moai,.pineapple,.krab,.bucket,.dome,.boatingSchool],
               DockWinterView.buildingCenters(left:0,span:1000).last==810,
               DockWinterView.dogCount==3
         else { finish("Dock winter overlay outside its safe lane") }
@@ -830,6 +830,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if captured.count==6 { break }
             }
         }
+        let patScene=DockWinterView(frame:dockView.bounds)
+        var patFrames=Set<DockPatrick.Phase>()
+        var patVisits=Set<DockPatrick.Phase>()
+        for tick in 0...8700 {
+            let t=Double(tick)*0.05
+            patScene.advance(at:t,density:150,date:day.addingTimeInterval(t))
+            let p=patScene.patrick
+            patVisits.insert(p.phase)
+            if p.onRoad && (patScene.model.roadOccupied || !patScene.streetActors.isEmpty) {
+                finish("Patrick’s order route overlapped a vehicle or resident")
+            }
+            if let preview=ProcessInfo.processInfo.environment["NANOER_DOCK_TEST_PREVIEW"],
+               [.buying,.eating,.spinning].contains(p.phase), (p.age>0.6 && p.age<0.8 ||
+               p.phase == .eating && p.age>30.7 || p.phase == .spinning && p.age>6.7),
+               (p.phase == .buying || p.age>6), !patFrames.contains(p.phase),
+               let shot=patScene.bitmapImageRepForCachingDisplay(in:patScene.bounds) {
+                patScene.cacheDisplay(in:patScene.bounds,to:shot)
+                if let png=shot.representation(using:.png,properties:[:]) {
+                    try? png.write(to:URL(fileURLWithPath:preview+".patrick-"+String(describing:p.phase)+".png"),options:.atomic)
+                    patFrames.insert(p.phase)
+                }
+            }
+            if p.loops>=1 && p.orders>=2 { break }
+        }
+        guard patVisits==Set(DockPatrick.Phase.allCases),patScene.patrick.orders>=2,patScene.patrick.loops>=1
+        else { finish("the real Dock scene did not complete Patrick’s route and repeat the order: \(patScene.patrick.phase)") }
         let centers=dockView.sceneBuildingCenters
         let windWidth=dock.frame.width
         let renderScale=CGFloat(rep.pixelsWide)/dockView.bounds.width
@@ -969,17 +995,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard paintedReef==Set(DockWinterView.ReefKind.allCases)
         else { finish("one or more reef or shell styles did not render: " + String(describing:paintedReef)) }
 
-        let smokeScale=min(0.82,max(0.32,(dock.frame.width-108)*0.09/67))
+        let schoolScale=min(0.82,max(0.32,(dock.frame.width-108)*0.09/67))
         let stream=DockWinterView.smokeTrail(at:0)
         let shifting=DockWinterView.smokeTrail(at:0.64)
         guard stream.count==54,stream.first?.y==0,
               let upper=stream.last,upper.y>=60,upper.opacity<0.005,
               stream[33].radius>stream[0].radius*2,
               abs(stream[39].x-shifting[39].x)>1.0,
-              let snowyHouse=centers.last
+              let school=centers.last
         else { finish("chimney plume is short, disconnected or static") }
-        func smokePixels(_ bitmap: NSBitmapImageRep, center: CGFloat=snowyHouse,
-                         scale: CGFloat=smokeScale, lower: CGFloat=56, upper: CGFloat=128) -> Set<Int> {
+        func smokePixels(_ bitmap: NSBitmapImageRep, center: CGFloat,
+                         scale: CGFloat, lower: CGFloat, upper: CGFloat=128) -> Set<Int> {
             var result=Set<Int>()
             let x0=Int((center-3*scale)*pixelScale)
             let x1=Int((center+54*scale)*pixelScale)
@@ -996,14 +1022,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return result
         }
         let moaiScale = min(0.90,max(0.32,(dock.frame.width-108)*0.09/67))
-        let startSmoke=smokePixels(rep)
         let startMoaiSmoke=smokePixels(rep,center:centers[1],scale:moaiScale,lower:73)
-        let highCottageSmoke=smokePixels(rep,lower:89)
         let highMoaiSmoke=smokePixels(rep,center:centers[1],scale:moaiScale,lower:103)
-        guard startSmoke.count>Int(80*smokeScale*pixelScale),
-              startMoaiSmoke.count>Int(60*moaiScale*pixelScale),
-              highCottageSmoke.count>=20,highMoaiSmoke.count>=20
-        else { finish("a chimney plume was not visible above its roof") }
+        guard startMoaiSmoke.count>Int(60*moaiScale*pixelScale),highMoaiSmoke.count>=20
+        else { finish("Moai chimney plume was not visible above its roof") }
+        let schoolStart=DockWinterView.schoolBubbleTrail(at:0)
+        let schoolLater=DockWinterView.schoolBubbleTrail(at:0.42)
+        guard schoolStart.count==5, schoolStart[0].y==49, schoolLater[0].y>schoolStart[0].y,
+              schoolLater[0].radius>schoolStart[0].radius
+        else { finish("boating school bubbles do not leave the pipe and expand") }
 
         // Snowman caps must be present above the bank at their spaced positions.
         for figure in snowfolk {
@@ -1028,8 +1055,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { finish("bucket lights lack red-led color variety") }
         for n in 1...14 { dockView.advance(at:Double(n)*0.055,density:150) }
         dockView.cacheDisplay(in:dockView.bounds,to:blink)
-        guard startSmoke.symmetricDifference(smokePixels(blink)).count>Int(35*smokeScale*pixelScale),
-              startMoaiSmoke.symmetricDifference(smokePixels(blink,center:centers[1],scale:moaiScale,lower:73)).count>Int(20*moaiScale*pixelScale)
+        guard startMoaiSmoke.symmetricDifference(smokePixels(blink,center:centers[1],scale:moaiScale,lower:73)).count>Int(20*moaiScale*pixelScale)
         else { finish("one or more rendered chimney plumes did not move over time") }
         let changes=mounts.filter { mount in
             let cx=Int((centers[4]+mount.x*scaleUnit)*pixelScale)
@@ -1102,6 +1128,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return light
         }
+        let schoolY=DockWinterView.hotDogCenter(base:DockWinterLayout.base,scale:schoolScale,width:windWidth,time:0.7)
+        let patrickRoof=DockWinterLayout.base+34.5*scaleUnit
+        func painted(_ cx: CGFloat,_ cy: CGFloat,_ half: CGFloat,
+                     _ qualifies:(NSColor)->Bool) -> Int {
+            let a=max(0,Int((cx-half)*pixelScale)),b=min(rep.pixelsWide,Int((cx+half)*pixelScale)+1)
+            let c=max(0,rep.pixelsHigh-Int((cy+half)*rowScale)),d=min(rep.pixelsHigh,rep.pixelsHigh-Int((cy-half)*rowScale)+1)
+            guard a<b,c<d else { return 0 }
+            var count=0
+            for y in c..<d { for x in a..<b {
+                if let sample=rep.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),qualifies(sample) { count+=1 }
+            }}
+            return count
+        }
+        guard roofLight(school,schoolY)>100,
+              painted(school,schoolY,11*schoolScale, { $0.alphaComponent>0.8 && $0.redComponent>0.73 && $0.greenComponent>0.4 && $0.blueComponent<0.48 })>8,
+              painted(centers[0],patrickRoof+22*scaleUnit,12*scaleUnit, { $0.alphaComponent>0.82 && $0.redComponent>0.83 && $0.greenComponent<0.74 && $0.blueComponent>0.50 })>10,
+              painted(centers[2]+DockWinterView.snailOffset(at:0)*scaleUnit,DockWinterLayout.base+18*scaleUnit,9*scaleUnit,
+                      { $0.alphaComponent>0.77 && $0.redComponent>0.78 && $0.greenComponent<0.78 && $0.blueComponent>0.51 })>7,
+              abs(DockWinterView.snailOffset(at:0)-DockWinterView.snailOffset(at:2))>3
+        else { finish("the orbiting burger, pink Patrick or Gary shell was not rendered") }
         let cashLight=roofLight(centers[3],cashY)
         let spongeLight=roofLight(centers[2],spongeY)
         guard spongeLight>90,cashLight>90 else { finish("juggler or warm cash-bag glow missing") }

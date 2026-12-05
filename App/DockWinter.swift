@@ -299,7 +299,7 @@ struct DockWinterModel {
 
 final class DockWinterView: NSView {
     enum Building: CaseIterable {
-        case rock, moai, pineapple, krab, bucket, dome, cottage
+        case rock, moai, pineapple, krab, bucket, dome, boatingSchool
     }
     static let buildings = Building.allCases
     static func buildingCenters(left: CGFloat, span: CGFloat) -> [CGFloat] {
@@ -309,6 +309,8 @@ final class DockWinterView: NSView {
     private(set) var model=DockWinterModel()
     private var neighbors=DockNeighborhood()
     private(set) var commerce=DockCommerce()
+    private(set) var patrick=DockPatrick()
+    var streetActors: Set<DockResident> { neighbors.actors.union(commerce.actors) }
     static func mailboxCenter(width: CGFloat) -> CGFloat {
         let xs=buildingCenters(left:trafficInset,span:width-2*trafficInset)
         return xs[0]+(xs[1]-xs[0])*0.61
@@ -366,11 +368,19 @@ final class DockWinterView: NSView {
         weatherTime=CGFloat(max(0,time-(weatherStart ?? time)))
         leafLitter.add(DockWeather.landings(after:max(lastWeather,weatherTime-2),through:weatherTime))
         let previousPass=model.pass, previousTruck=model.truck
-        let shoppers=commerce.step(dt,layout:commerceLayout,date:date,elapsed:weatherTime,vehicle:model.roadOccupied,avoid:neighbors.actors)
+        let sceneActors: Set<DockResident> = [.star,.gary]
+        let clearing=patrick.wantsRoad || patrick.onRoad
+        let shoppers=commerce.step(dt,layout:commerceLayout,date:date,elapsed:weatherTime,vehicle:model.roadOccupied,
+                                   avoid:neighbors.actors.union(sceneActors),pauseAdmissions:clearing)
         let people=neighbors.step(dt,centers:sceneBuildingCenters,width:bounds.width,
-                                  vehicle:model.roadOccupied,avoid:commerce.actors)
+                                  vehicle:model.roadOccupied,avoid:commerce.actors.union(sceneActors),pauseAdmissions:clearing)
+        let safe = !model.roadOccupied && commerce.actors.isEmpty && neighbors.actors.isEmpty
+        if bounds.width>=240 {
+            let centers=sceneBuildingCenters
+            patrick.step(dt,distance:centers[3]-patrickSidewalk(centers[0],width:bounds.width),roadClear:safe)
+        }
         model.step(dt,snowfall:CGFloat(density)/150,naturalDrift:0.35,pathWidth:bounds.width-Self.trafficInset*2,
-                   reserveRoad:people || shoppers)
+                   reserveRoad:people || shoppers || patrick.onRoad || (patrick.wantsRoad && !model.roadOccupied))
         if bounds.width>2*Self.trafficInset, model.truckInLane || previousPass == .plowing {
             let direction: CGFloat=model.leftToRight ? 1 : -1
             let route=bounds.width-2*Self.trafficInset
@@ -515,31 +525,6 @@ final class DockWinterView: NSView {
         g.restoreGState()
     }
 
-    private func cottage(_ scheme:Int, wind: CGFloat) {
-        let paints=[NSColor(srgbRed:0.60,green:0.25,blue:0.27,alpha:1),
-                    NSColor(srgbRed:0.18,green:0.43,blue:0.43,alpha:1),
-                    NSColor(srgbRed:0.23,green:0.34,blue:0.55,alpha:1),
-                    NSColor(srgbRed:0.57,green:0.30,blue:0.47,alpha:1)]
-        let c=paints[scheme%paints.count]
-        chimneySmoke(wind:wind)
-        oval(-34,-2,68,8,ink.withAlphaComponent(0.19))
-        box(-24,4,48,26,3,c)
-        poly([CGPoint(x:-28,y:29),CGPoint(x:0,y:49),CGPoint(x:28,y:29)],c)
-        box(13,38,7,12,2,ink)
-        box(12,47,9,3,1,snow)
-        let roof:[CGPoint]=[CGPoint(x:-31,y:29),CGPoint(x:0,y:52),CGPoint(x:31,y:29)]
-        line(roof,ink,7);line(roof,frost,5);line(roof.map{CGPoint(x:$0.x,y:$0.y+1)},snow,4.4)
-        for x in [-19.0,9.0] {
-            box(x,12,10,11,2,ink);box(x+1,13,8,9,1.5,gold)
-            line([CGPoint(x:x+5,y:13),CGPoint(x:x+5,y:22)],ink,0.8)
-            line([CGPoint(x:x+1,y:17.5),CGPoint(x:x+9,y:17.5)],ink,0.8)
-        }
-        box(-4,4,8,19,2,ink);box(-2.8,14,5.6,6,1,gold)
-        oval(4.6,32,5,5,gold.withAlphaComponent(0.70))
-        box(-25,3,50,2,1,snow)
-
-    }
-
     private func seaBuilding(_ building: Building, opening: CGFloat, wind: CGFloat) {
         func c(_ hex: UInt32) -> NSColor {
             NSColor(srgbRed:CGFloat((hex >> 16) & 255)/255,
@@ -669,8 +654,26 @@ final class DockWinterView: NSView {
             box(-27,2,54,5,2,ink);box(-21,3,42,4,2,c(0xc8b893))
             drifts([(-23,32),(-19,40),(-12,46),(-5,49),(2,50),(9,48),(16,45),(22,40)])
             lights([(-22,25),(-15,19),(-8,15),(0,14),(8,15),(15,19),(22,25)])
-        case .cottage:
-            cottage(3,wind:wind)
+        case .boatingSchool:
+            // Snow-capped boarding school: boat-shaped hull, deckhouse, helm and flag.
+            let hull: [(CGFloat, CGFloat)]=[(-33,26),(33,26),(28,12),(19,5),(-21,5),(-29,11)]
+            fill(hull,ink)
+            fill([(-31,24),(31,24),(26,12),(19,7),(-20,7),(-26,12)],c(0x4d8194))
+            path([(-27,15),(-17,10),(17,10),(27,16)],c(0xf09c63),1.8)
+            box(-20,25,38,20,4,ink)
+            box(-18.4,23,34.8,20.1,3.4,c(0xd3a575))
+            box(-16.1,26,30.2,15,3.0,c(0xeac38e))
+            pane(-9,34,6.8);pane(8.5,34,6.8)
+            drifts([(-20,42),(-13,44),(0,45),(11,44),(18,42)])
+            drifts([(-32,24),(-22,25),(-15,24),(15,24),(23,25),(33,25)])
+            path([(-9,45),(-9,58)],c(0x866f73),1.8)
+            fill([(-8,58),(4,54),(-8,51)],c(0xf79855))
+            oval(-8.7,55.4,2.9,3.4,snow)
+            path([(18,35),(24,39),(24,48)],ink,4.8)
+            path([(18,35),(24,39),(24,48)],c(0x799cba),2.85)
+            oval(20.2,46.6,7.6,3.5,c(0xcbb5d5))
+            oval(21.8,47.1,4.2,1.85,c(0x455c78))
+            lights([(-26,21),(-15,20),(15,20),(26,21)])
             door(9)
         }
         if building == .rock { door(9) }
@@ -1096,7 +1099,7 @@ final class DockWinterView: NSView {
         case .krab: return [.init(kind:.lantern,x:-24,y:34),.init(kind:.lantern,x:24,y:34)]
         case .bucket: return [.init(kind:.knot,x:-16,y:37),.init(kind:.lantern,x:17,y:37,size:0.92)]
         case .dome: return [.init(kind:.lantern,x:21,y:32,size:0.88)]
-        case .cottage: return [.init(kind:.lantern,x:-25,y:31),.init(kind:.knot,x:25,y:31)]
+        case .boatingSchool: return [.init(kind:.lantern,x:-25,y:31),.init(kind:.knot,x:25,y:31)]
         }
     }
 
@@ -1532,7 +1535,7 @@ final class DockWinterView: NSView {
         }
     }
 
-    private func floatingHotDog(at time: CGFloat) {
+    private func floatingHotDog(at time: CGFloat, burger: Bool = false) {
         let c=Self.hotDogColor
         let warmth=0.5+0.5*sin(time*2.50)
         let amber=c(0xffa329)
@@ -1552,9 +1555,18 @@ final class DockWinterView: NSView {
         let orbit=Self.hotDogIngredients(at:time)
         func satellite(_ p: HotDogIngredient) {
             let lean=16*sin(time*1.5+CGFloat(p.kind)*0.92)
-            pose(p.x,p.y,p.size,p.size,angle:lean) { hotDogIngredient(p.kind) }
+            pose(p.x,p.y,p.size,p.size,angle:lean) {
+                if burger && p.kind==0 {
+                    box(-5.3,-2.45,10.6,4.90,2,c(0x663823))
+                    box(-4.65,-1.8,9.3,2.55,1.15,c(0xb76e48))
+                    line([CGPoint(x:-3,y:0.7),CGPoint(x:3.5,y:0.7)],c(0xd48c5d),0.68)
+                } else { hotDogIngredient(p.kind) }
+            }
         }
         for item in orbit where item.depth<0 { satellite(item) }
+        if burger {
+            pose(0,-6,2.05,1.83,angle:4.6*sin(time*1.45)) { miniatureBurger() }
+        } else {
         pose(0,0,angle:13+3.8*sin(time*1.44)) {
             // Back bun, grilled sausage, and then the front fold partially covering it.
             box(-23,-7,46,14,6.5,c(0x743749))
@@ -1577,6 +1589,7 @@ final class DockWinterView: NSView {
                 let x=CGFloat(i)*4.65-16.5
                 oval(x,-4.8+CGFloat(i%3)*0.68,1.32,0.64,cream)
             }
+        }
         }
         for item in orbit where item.depth>=0 { satellite(item) }
         for i in 0..<4 {
@@ -2044,6 +2057,174 @@ final class DockWinterView: NSView {
         for j in 0..<(bite ? 2 : 3) { oval(-3.1+CGFloat(j)*2.65,6.4+CGFloat(j%2)*1.13,1.15,0.62,snow) }
     }
 
+    private func patrickSidewalk(_ home: CGFloat,width: CGFloat) -> CGFloat {
+        home+min(35,max(9,(width-108)*0.036))
+    }
+
+    private func paintPatrick(base: CGFloat,scale: CGFloat) {
+        let home=sceneBuildingCenters[0]
+        let shop=sceneBuildingCenters[3]
+        let sidewalk=patrickSidewalk(home,width:bounds.width)
+        let roof=base+scale*34.5
+        let position=patrick.pose(home:home,sidewalk:sidewalk,shop:shop,roof:roof,ground:base+3)
+        let hue=Self.hotDogColor
+        let rose=hue(0xff83b8), petal=hue(0xffb7ce), cream=hue(0xffeafa)
+        let t=weatherTime
+        let pulse=0.5+0.5*sin(t*2.2)
+        let stride=patrick.phase == .outbound || patrick.phase == .returning
+        let bob=stride ? 0.95*abs(sin(position.gait*CGFloat.pi)) : 0.0
+        let unit=patrick.onRoad ? scale*0.91 : scale
+        pose(position.x,position.y+bob,unit,unit) {
+            if let g=NSGraphicsContext.current?.cgContext,
+               let glow=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),
+                                   colors:[rose.withAlphaComponent(0.49+0.17*pulse).cgColor,
+                                           rose.withAlphaComponent(0.17).cgColor,rose.withAlphaComponent(0).cgColor] as CFArray,
+                                   locations:[0,0.52,1]) {
+                let middle=CGPoint(x:0,y:16)
+                g.drawRadialGradient(glow,startCenter:middle,startRadius:4,endCenter:middle,endRadius:29+2*pulse,options:[])
+            }
+            let spin=cos(patrick.turns*2*CGFloat.pi)
+            let face=patrick.phase == .spinning ? (spin<0 ? -1 : 1)*max(0.16,abs(spin)) : position.facing
+            let happy=patrick.phase == .eating || patrick.phase == .spinning
+            let offer=patrick.phase == .buying
+            let lift=patrick.chew
+            pose(0,0,face,1,angle:patrick.phase == .spinning ? 8*sin(patrick.turns*2*CGFloat.pi) : 0) {
+                let foot=CGFloat(2.75)*sin(position.gait*CGFloat.pi)
+                oval(-8.6+foot,-0.6,7.6,5.3,ink);oval(-7.5+foot,0.25,5.6,3.9,rose)
+                oval(1-foot,-0.6,7.6,5.3,ink);oval(1.9-foot,0.3,5.7,3.9,rose)
+                let outline=NSBezierPath()
+                outline.move(to:CGPoint(x:-5.6,y:4))
+                outline.curve(to:CGPoint(x:-10.0,y:13.5),controlPoint1:CGPoint(x:-10.7,y:4.8),controlPoint2:CGPoint(x:-11.45,y:10.2))
+                outline.curve(to:CGPoint(x:-19.6,y:14.5),controlPoint1:CGPoint(x:-14.6,y:11.4),controlPoint2:CGPoint(x:-21,y:10.9))
+                outline.curve(to:CGPoint(x:-8.4,y:22.4),controlPoint1:CGPoint(x:-19.4,y:17),controlPoint2:CGPoint(x:-13.2,y:20.7))
+                outline.curve(to:CGPoint(x:1.25,y:40),controlPoint1:CGPoint(x:-5.5,y:28.1),controlPoint2:CGPoint(x:-3.9,y:39.3))
+                outline.curve(to:CGPoint(x:7.2,y:23),controlPoint1:CGPoint(x:4.8,y:41.9),controlPoint2:CGPoint(x:5.5,y:33.0))
+                outline.curve(to:CGPoint(x:19.6,y:14.5),controlPoint1:CGPoint(x:12.8,y:22.3),controlPoint2:CGPoint(x:21.5,y:17.7))
+                outline.curve(to:CGPoint(x:10.5,y:13.7),controlPoint1:CGPoint(x:17.9,y:12.3),controlPoint2:CGPoint(x:13,y:12.8))
+                outline.curve(to:CGPoint(x:6.5,y:4.1),controlPoint1:CGPoint(x:12.4,y:9.4),controlPoint2:CGPoint(x:9.8,y:4.5))
+                outline.close()
+                rose.setFill();outline.fill();ink.setStroke();outline.lineWidth=1.32;outline.stroke()
+                if let g=NSGraphicsContext.current?.cgContext,
+                   let fill=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),
+                                       colors:[petal.cgColor,rose.withAlphaComponent(0).cgColor] as CFArray,locations:[0,1]) {
+                    g.saveGState();outline.addClip()
+                    let center=CGPoint(x:-4,y:32)
+                    g.drawRadialGradient(fill,startCenter:center,startRadius:1,endCenter:center,endRadius:22,options:[])
+                    g.restoreGState()
+                }
+                let shorts=hue(0xbade5e),moss=hue(0x789b43),purple=hue(0x9262b0)
+                box(-9,4,18.3,8.4,3.2,moss)
+                box(-8.55,5,17.3,7.2,2.9,shorts)
+                for cx in [CGFloat(-5.5),4.9] {
+                    for k in 0..<4 {
+                        let a=CGFloat(k)*1.57
+                        oval(cx+cos(a)*1.04-0.96,8+sin(a)*1.04-0.83,1.92,1.66,purple)
+                    }
+                }
+                oval(-0.65,13.1,1.45,0.94,hue(0xc75e8d))
+                for x in [CGFloat(-3.6),2.5] {
+                    oval(x-1.75,23.8,4.55,6.8,ink);oval(x-1.32,24.1,3.75,6.1,cream)
+                    if happy && lift>0.36 {
+                        line([CGPoint(x:x-0.8,y:25.5),CGPoint(x:x+0.43,y:27.0),CGPoint(x:x+1.6,y:25.7)],ink,0.86)
+                    } else {
+                        oval(x+0.35,25.0,1.44,2.42,ink)
+                    }
+                }
+                if happy {
+                    let mouth=NSBezierPath()
+                    mouth.move(to:CGPoint(x:-6.3,y:22.75))
+                    mouth.curve(to:CGPoint(x:7.2,y:22.9),controlPoint1:CGPoint(x:-2,y:21),controlPoint2:CGPoint(x:3.8,y:21))
+                    mouth.curve(to:CGPoint(x:-6.3,y:22.75),controlPoint1:CGPoint(x:5.7,y:14.4-1.4*lift),controlPoint2:CGPoint(x:-4.95,y:15))
+                    mouth.close();hue(0x733051).setFill();mouth.fill()
+                    oval(-2.3,17.2-lift*0.56,5.5,2.05,hue(0xf27598))
+                    box(-2.8,21.0,6,1.38,0.55,cream)
+                    oval(-9.2,20.1,4,1.9,hue(0xff698e));oval(6.5,20.1,3.7,1.9,hue(0xff698e))
+                } else {
+                    line([CGPoint(x:-3.2,y:21.3),CGPoint(x:0.1,y:19),CGPoint(x:5.1,y:21.4)],hue(0xa14664),0.98)
+                }
+                if patrick.hasBurger {
+                    let bite=patrick.phase == .eating ? patrick.bites : 0
+                    let biteScale=1-CGFloat(bite)*0.115
+                    let bx=12.0-5.0*lift,by=9.15+8.55*lift
+                    line([CGPoint(x:10,y:15),CGPoint(x:14.4,y:12.9),CGPoint(x:bx,y:by+1.15)],ink,3.3)
+                    line([CGPoint(x:10,y:15),CGPoint(x:14.4,y:12.9),CGPoint(x:bx,y:by+1.15)],petal,2.3)
+                    pose(bx,by,biteScale,biteScale) { miniatureBurger(bite:bite>0) }
+                } else if offer {
+                    // Hold up a coin at the always-open counter before receiving the burger.
+                    let cy=12+3*sin(patrick.age*1.05)
+                    line([CGPoint(x:10,y:15),CGPoint(x:14.7,y:14),CGPoint(x:19,y:cy)],petal,2.8)
+                    oval(17.2,cy-1.7,4.0,4.0,hue(0xd58b33));oval(17.6,cy-1.2,3.0,3.0,gold)
+                }
+            }
+            if happy {
+                for i in 0..<3 {
+                    let k=CGFloat(i)
+                    let q=(patrick.age*0.39+k*0.32).truncatingRemainder(dividingBy:1)
+                    let x=(-1+CGFloat(i))*13.0+2.3*sin(q*3.2+k)
+                    let y=34.0+15.0*q
+                    let color=petal.withAlphaComponent(0.72*sin(.pi*q))
+                    oval(x-3,y,3.6,3.6,color);oval(x-0.3,y,3.6,3.6,color)
+                    poly([CGPoint(x:x-2.9,y:y+1.53),CGPoint(x:x+3.3,y:y+1.59),CGPoint(x:x+0.12,y:y-2.5)],color)
+                }
+            }
+        }
+    }
+
+    static func snailOffset(at time: CGFloat) -> CGFloat { 43+8*sin(time*0.42) }
+    private func paintGary(base: CGFloat,scale: CGFloat) {
+        let c=Self.hotDogColor
+        let t=weatherTime
+        let x=sceneBuildingCenters[2]+Self.snailOffset(at:t)*scale
+        let sign:CGFloat=cos(t*0.42)>=0 ? 1 : -1
+        let stretch=0.93+0.07*sin(t*3.2)
+        pose(x,base+6,sign*scale*stretch,scale) {
+            oval(-12,-1,29,4,ink.withAlphaComponent(0.24))
+            oval(-13,1,27,8.6,ink);oval(-11.8,1.8,25.6,7.1,c(0x86cdce))
+            line([CGPoint(x:0,y:4.5),CGPoint(x:9,y:5.4),CGPoint(x:12,y:9.8)],c(0xa3e8dc),3.2)
+            oval(-10.95,3.2,18.6,18.4,ink);oval(-9.92,4.23,16.55,16.3,c(0xf29db3))
+            oval(-9.07,14.14,10.05,5.25,c(0xffc6d2))
+            let spiral=NSBezierPath()
+            for i in 0...24 {
+                let angle=CGFloat(i)*0.31
+                let r=6.5*(1-CGFloat(i)/27)
+                let p=CGPoint(x:-1.5+r*cos(angle),y:12.1+r*sin(angle)*0.85)
+                if i==0 { spiral.move(to:p) } else { spiral.line(to:p) }
+            }
+            c(0xac4168).setStroke();spiral.lineWidth=1.3;spiral.stroke()
+            for i in 0...1 {
+                let j=CGFloat(i)
+                let dx=8+j*5.0, dy=14.7+sin(t*2.8+j)*1.2
+                line([CGPoint(x:9+j*1.3,y:6.8),CGPoint(x:dx,y:dy)],ink,2.8)
+                line([CGPoint(x:9+j*1.3,y:6.8),CGPoint(x:dx,y:dy)],c(0x84cbbe),1.61)
+                oval(dx-2.9,dy-1.5,5.9,5.9,ink);oval(dx-2.3,dy-1,4.7,4.85,c(0xd5e88a))
+                oval(dx-0.2,dy-0.04,2.05,2.78,c(0xa94459))
+                oval(dx+0.02,dy+1.53,0.83,0.85,snow)
+            }
+        }
+    }
+
+    struct SchoolBubble {
+        let x: CGFloat, y: CGFloat, radius: CGFloat, alpha: CGFloat
+    }
+    static func schoolBubbleTrail(at time: CGFloat) -> [SchoolBubble] {
+        (0..<5).map { i in
+            let j=CGFloat(i)
+            let t=(time/3.1+j*0.2).truncatingRemainder(dividingBy:1)
+            return SchoolBubble(x:24+18*t+3.2*sin(t*5+j)*t,
+                                y:49+31*t,radius:1.7+3.55*t,
+                                alpha:min(0.95,1.7*(1-t)))
+        }
+    }
+    private func schoolBubbles(at time: CGFloat) {
+        let c=Self.hotDogColor
+        for b in Self.schoolBubbleTrail(at:time) {
+            let ring=NSBezierPath(ovalIn:CGRect(x:b.x-b.radius,y:b.y-b.radius,width:b.radius*2,height:b.radius*2))
+            c(0x75cdf4).withAlphaComponent(0.21*b.alpha).setFill();ring.fill()
+            c(0xaeecff).withAlphaComponent(b.alpha).setStroke();ring.lineWidth=0.91;ring.stroke()
+            oval(b.x-b.radius*0.61,b.y+b.radius*0.20,1.34,0.76,snow.withAlphaComponent(b.alpha))
+        }
+    }
+
     private func postalEnvelope() {
         box(-5.2,-2.9,10.4,6.4,1.1,ink)
         box(-4.5,-2.2,9,5.0,0.6,snow)
@@ -2350,11 +2531,12 @@ final class DockWinterView: NSView {
         }
         for (i,pair) in zip(Self.buildings,sceneBuildingCenters).enumerated() {
             let (building,x)=pair
-            let scale: CGFloat = building == .cottage ? min(0.82,buildingScale) :
+            let scale: CGFloat = building == .boatingSchool ? min(0.82,buildingScale) :
                 (building == .krab ? Self.shopScale(buildingScale) : buildingScale)
             let lean=DockWeather.buildingAngle(at:weatherTime,x:x/w,index:i)
             pose(x,base,scale,scale,angle:lean) {
                 seaBuilding(building,opening:neighbors.door(i),wind:DockWeather.gust(at:weatherTime,x:x/w))
+                if building == .boatingSchool { schoolBubbles(at:weatherTime) }
                 for decor in Self.festiveEaves(building) {
                     let sway=sin(t*1.20+CGFloat(i)*0.97)*0.38
                     pose(decor.x+sway,decor.y,decor.size,decor.size) {
@@ -2382,6 +2564,12 @@ final class DockWinterView: NSView {
                 pose(x+Self.squidRoofShift*scale,y,scale,scale) { squidBlowingBubbles(at:weatherTime) }
             }
         }
+        let schoolX=sceneBuildingCenters[6]
+        let schoolScale=min(0.82,buildingScale)
+        let burgerY=Self.hotDogCenter(base:base,scale:schoolScale,width:w,time:weatherTime+0.7)
+        pose(schoolX,burgerY,schoolScale,schoolScale) { floatingHotDog(at:weatherTime+0.7,burger:true) }
+        paintPatrick(base:base,scale:buildingScale)
+        paintGary(base:base,scale:buildingScale)
         let business=commerceLayout
         let homeScale=business.unit*0.75
         for home in business.homes {
