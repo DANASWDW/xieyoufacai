@@ -1125,6 +1125,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard flower>=3 else { finish("Sandy signature pink helmet flower missing") }
         let squidX=centers[1]+DockWinterView.squidRoofShift*scaleUnit
         let squidY=DockWinterView.squidRoofCenter(base:DockWinterLayout.base,scale:scaleUnit,time:0)
+        // Check the turquoise halo outside the silhouette, not just bright face pixels.
+        func squidHaloPixels(_ frame: NSBitmapImageRep) -> Int {
+            let left=Int((squidX+17*scaleUnit)*pixelScale)
+            let right=Int((squidX+25*scaleUnit)*pixelScale)
+            let top=rep.pixelsHigh-Int((squidY+19*scaleUnit)*rowScale)
+            let bottom=rep.pixelsHigh-Int((squidY+9*scaleUnit)*rowScale)
+            guard left>=0, right<frame.pixelsWide, top>=0, bottom<frame.pixelsHigh else { return 0 }
+            var count=0
+            for y in top..<bottom {
+                for x in left..<right {
+                    if let c=frame.colorAt(x:x,y:y)?.usingColorSpace(.sRGB),
+                       c.alphaComponent>=0.11, c.alphaComponent<0.7,
+                       c.greenComponent>c.redComponent+0.16, c.blueComponent>c.redComponent+0.12 { count+=1 }
+                }
+            }
+            return count
+        }
         let growth=DockWinterView.squidBubbles(at:0.45)
         let drifting=DockWinterView.squidBubbles(at:0.95)
         let bursting=DockWinterView.squidBubbles(at:0.79)
@@ -1132,7 +1149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               drifting.contains(where:{ $0.x < -30 && $0.y>11 }),
               bursting.contains(where:{ $0.pop>0 }),
               squidY+36*scaleUnit<dockView.bounds.height,
-              roofLight(squidX,squidY)>130
+              roofLight(squidX,squidY)>130, squidHaloPixels(rep)>15, squidHaloPixels(blink)>15
         else { finish("Squidward bubble launch, float, burst or rendered rooftop figure missing") }
 
 

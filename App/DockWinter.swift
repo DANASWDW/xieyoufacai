@@ -1750,55 +1750,123 @@ final class DockWinterView: NSView {
 
     private func squidBlowingBubbles(at time: CGFloat) {
         let c=Self.hotDogColor
-        let jade=c(0x95d4bf), shade=c(0x5a9c94), shine=c(0xcdfff1), polo=c(0xca985f)
-        let eye=c(0xffe7aa), iris=c(0x984f62), wand=c(0xf3aa78)
+        let jade=c(0x8bbeb4), shade=c(0x558681), shine=c(0xd6fff2), polo=c(0xab713e)
+        let eye=c(0xffe9a9), iris=c(0x863648), wand=c(0xf1b381)
         let phase=(time+1.20).truncatingRemainder(dividingBy:4.45)
         let puff: CGFloat = [CGFloat(0.26),0.99,1.54].map { max(0,1-abs(phase-$0-0.10)/0.28) }.max() ?? 0
+        let halo=0.5+0.5*sin(time*2.1)
         if let g=NSGraphicsContext.current?.cgContext,
            let glow=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),
-                               colors:[jade.withAlphaComponent(0.23).cgColor,jade.withAlphaComponent(0).cgColor] as CFArray,
-                               locations:[0,1]) {
-            g.drawRadialGradient(glow,startCenter:.zero,startRadius:5,endCenter:.zero,endRadius:22,options:[])
+                               colors:[c(0x6ef1df).withAlphaComponent(0.51+0.12*halo).cgColor,
+                                       c(0x88f5e5).withAlphaComponent(0.20).cgColor,
+                                       c(0x88f5e5).withAlphaComponent(0).cgColor] as CFArray,
+                               locations:[0,0.53,1]) {
+            let center=CGPoint(x:0,y:7)
+            g.drawRadialGradient(glow,startCenter:center,startRadius:6,endCenter:center,endRadius:29+2*halo,options:[])
         }
 
-        for i in 0..<4 {
+        func contour(_ path:NSBezierPath, fill:NSColor, stroke:NSColor=NSColor(srgbRed:0.15,green:0.22,blue:0.24,alpha:1), width:CGFloat=1.12) {
+            fill.setFill(); path.fill()
+            stroke.setStroke(); path.lineWidth=width; path.stroke()
+        }
+        for i in [0,3,1,2] {
             let j=CGFloat(i)
-            let x=j*3.78-6.4
-            let wiggle=1.7*sin(time*2.72+j*1.63)
-            let leg=[CGPoint(x:x*0.49,y:-9.6),CGPoint(x:x+wiggle,y:-17.3),CGPoint(x:x+wiggle+1.1,y:-18.9+j*0.48)]
-            line(leg,ink,2.85);line(leg,jade,1.85)
-            oval(x+wiggle-0.2,-19.6+j*0.48,3.0,1.8,shade)
+            let x=j*4.5-6.4
+            let curl=1.15*sin(time*2.55+j*1.28)
+            let leg=NSBezierPath()
+            leg.move(to:CGPoint(x:x*0.54,y:-11))
+            leg.curve(to:CGPoint(x:x+curl,y:-21),controlPoint1:CGPoint(x:x*0.55,y:-15),controlPoint2:CGPoint(x:x*0.68,y:-22))
+            leg.curve(to:CGPoint(x:x+curl+2.34,y:-20.3),controlPoint1:CGPoint(x:x+0.96+curl,y:-20.8),controlPoint2:CGPoint(x:x+1.35+curl,y:-19.3))
+            leg.lineCapStyle = .round
+            ink.setStroke();leg.lineWidth=3.45;leg.stroke()
+            (i==0 || i==3 ? shade : jade).setStroke();leg.lineWidth=2.28;leg.stroke()
         }
-        box(-6.9,-11.4,14.3,13.2,4.0,ink)
-        box(-6,-10.25,12.5,11.4,3.3,polo)
-        poly([CGPoint(x:-5.88,y:-1.08),CGPoint(x:-2.44,y:-4.28),CGPoint(x:-0.45,y:-1.41),
-              CGPoint(x:2.85,y:-4.06),CGPoint(x:5.75,y:-0.9)],c(0xe4b67f))
-        let rest=[CGPoint(x:5.1,y:-4.4),CGPoint(x:8.73,y:-8.3),CGPoint(x:7.4,y:-11.9)]
-        line(rest,ink,3.0);line(rest,jade,1.95)
-        let front=[CGPoint(x:-5.4,y:-4.8),CGPoint(x:-10.7,y:-7.2),CGPoint(x:-14.5,y:-2.1)]
-        line(front,ink,3.2);line(front,jade,2.1)
-        line([CGPoint(x:-14.2,y:-3.5),CGPoint(x:-16.1,y:-0.35)],c(0x754c49),2.2)
-        line([CGPoint(x:-14.2,y:-3.5),CGPoint(x:-16.1,y:-0.35)],wand,1.3)
-        let hole=NSBezierPath(ovalIn:CGRect(x:-19.5,y:-0.75,width:5.1,height:6.1))
-        hole.lineWidth=0.81;wand.setStroke();hole.stroke()
-        oval(-15.7,-3.6,2.33,2.79,jade)
+        let shirt=NSBezierPath()
+        shirt.move(to:CGPoint(x:-4.8,y:0))
+        shirt.curve(to:CGPoint(x:-9,y:-6),controlPoint1:CGPoint(x:-7.8,y:-1),controlPoint2:CGPoint(x:-8.6,y:-3))
+        shirt.line(to:CGPoint(x:-6,y:-8));shirt.line(to:CGPoint(x:-5.6,y:-13))
+        shirt.curve(to:CGPoint(x:7.1,y:-12.8),controlPoint1:CGPoint(x:-1.5,y:-14),controlPoint2:CGPoint(x:3,y:-14))
+        shirt.line(to:CGPoint(x:7.45,y:-7.8));shirt.line(to:CGPoint(x:9.55,y:-6.4))
+        shirt.curve(to:CGPoint(x:3.2,y:0.85),controlPoint1:CGPoint(x:8.5,y:-2),controlPoint2:CGPoint(x:6.8,y:-0.25))
+        shirt.close()
+        contour(shirt,fill:polo)
+        poly([CGPoint(x:-5,y:-1.15),CGPoint(x:-2.3,y:-4.65),CGPoint(x:0.05,y:-2.15),CGPoint(x:2.7,y:-4.44),CGPoint(x:5.1,y:-0.88)],c(0xdca06a))
+        line([CGPoint(x:0.05,y:-2.7),CGPoint(x:0.48,y:-7)],c(0x704529),0.72)
+        oval(0.1,-5.9,1.01,1.01,c(0xe7b67e))
+        let rest=[CGPoint(x:7.6,y:-6.3),CGPoint(x:10.7,y:-10.3),CGPoint(x:9.1,y:-13.3)]
+        line(rest,ink,3.45);line(rest,jade,2.36)
+        let reach=0.38*puff
+        let front=[CGPoint(x:-7.25,y:-5.8),CGPoint(x:-11.4,y:-7.95+reach),CGPoint(x:-14.45,y:-3.0)]
+        line(front,ink,3.7);line(front,jade,2.53)
+        line([CGPoint(x:-13.95,y:-4.0),CGPoint(x:-16.8,y:0.22)],c(0x634547),2.2)
+        line([CGPoint(x:-13.95,y:-4.0),CGPoint(x:-16.8,y:0.22)],wand,1.27)
+        let hole=NSBezierPath(ovalIn:CGRect(x:-19.58,y:-0.53,width:5.15,height:5.75))
+        hole.lineWidth=0.92;wand.setStroke();hole.stroke()
+        oval(-15.7,-4.32,2.53,2.86,jade)
 
-        oval(-11.1,0.25,22.2,19.25,ink)
-        oval(-10.0,1.35,20,17.45,jade)
-        oval(-7.4,13.85,14.9,3.87,c(0xb1e2c8))
-        for (x,y) in [(-5.7,14.9),(0,16),(4.9,14.8)] { oval(x-0.6,y-0.45,1.08,0.95,shade) }
-        for x in [-5.45,1.3] {
-            oval(x-1.75,5.45,5.55,8.1,ink)
-            oval(x-1.22,6.15,4.5,6.93,eye)
-            box(x-0.46,7.17,1.28,3.47,0.48,iris)
-            line([CGPoint(x:x-1.16,y:10.1),CGPoint(x:x+3.17,y:10.55)],shade,1.14)
+        // Character silhouette: broad, domed head; narrow chin; deep-set eyelids.
+        let head=NSBezierPath()
+        head.move(to:CGPoint(x:-4.8,y:1))
+        head.curve(to:CGPoint(x:-14.8,y:12.7),controlPoint1:CGPoint(x:-11,y:2),controlPoint2:CGPoint(x:-14.7,y:6.1))
+        head.curve(to:CGPoint(x:-2.5,y:25),controlPoint1:CGPoint(x:-15.3,y:20.7),controlPoint2:CGPoint(x:-10.2,y:24.4))
+        head.curve(to:CGPoint(x:13.4,y:15.4),controlPoint1:CGPoint(x:6.75,y:26),controlPoint2:CGPoint(x:13.95,y:22.4))
+        head.curve(to:CGPoint(x:5.75,y:3.35),controlPoint1:CGPoint(x:13.02,y:8.48),controlPoint2:CGPoint(x:9.0,y:5.46))
+        head.curve(to:CGPoint(x:-4.8,y:1),controlPoint1:CGPoint(x:3.4,y:0.65),controlPoint2:CGPoint(x:-0.02,y:-1.65))
+        head.close()
+        contour(head,fill:jade,width:1.38)
+        if let g=NSGraphicsContext.current?.cgContext,
+           let volume=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),
+                                colors:[shine.withAlphaComponent(0.83).cgColor,jade.withAlphaComponent(0).cgColor] as CFArray,locations:[0,1]) {
+            g.saveGState();head.addClip()
+            let point=CGPoint(x:-6.2,y:24.4)
+            g.drawRadialGradient(volume,startCenter:point,startRadius:0,endCenter:point,endRadius:19,options:[])
+            g.restoreGState()
         }
-        oval(-7.75,0.7,5.94,9.8,shade)
-        oval(-7.29,1.38,5.31,8.8,jade)
-        oval(-10.37-puff*1.2,1.20,3.92+puff*2.3,3.75+puff*0.72,jade)
-        oval(-10.56-puff*1.1,1.34,1.58+puff*0.64,1.25+puff*0.85,ink)
+        for (x,y) in [(-8.2,20.2),(-4.7,21.6),(-1.2,22.0),(2.2,21.6),(5.2,20.2)] {
+            oval(x-0.64,y-0.52,1.35,0.98,shade.withAlphaComponent(0.78))
+        }
+        let blinkAge=(time+2.3).truncatingRemainder(dividingBy:5.7)
+        let blink=max(0,1-abs(blinkAge-0.13)/0.13)
+        func eyelid(_ x:CGFloat,_ y:CGFloat,_ w:CGFloat,_ h:CGFloat) {
+            let socket=NSBezierPath(ovalIn:CGRect(x:x,y:y,width:w,height:h))
+            contour(socket,fill:eye,width:0.84)
+            guard let g=NSGraphicsContext.current?.cgContext else { return }
+            g.saveGState();socket.addClip()
+            box(x+w*0.30-puff*0.44,y+1.4,w*0.30,h*0.52,0.75,iris)
+            oval(x+w*0.34-puff*0.44,y+h*0.40,0.90,1.2,c(0xffdfbc).withAlphaComponent(0.76))
+            let edge=y+h*(0.62-0.56*blink)
+            let lid=NSBezierPath()
+            lid.move(to:CGPoint(x:x-0.2,y:edge-0.65))
+            lid.curve(to:CGPoint(x:x+w+0.2,y:edge+0.72),controlPoint1:CGPoint(x:x+w*0.42,y:edge-0.89),controlPoint2:CGPoint(x:x+w*0.73,y:edge+0.02))
+            lid.line(to:CGPoint(x:x+w+0.3,y:y+h+0.5));lid.line(to:CGPoint(x:x-0.3,y:y+h+0.5))
+            lid.close()
+            contour(lid,fill:jade,stroke:shade,width:0.80)
+            g.restoreGState()
+        }
+        eyelid(-10.87,5.5,7.65,11.78)
+        eyelid(-3.99,5.6,8.5,12.20)
+        let nose=NSBezierPath()
+        nose.move(to:CGPoint(x:-4.57,y:10.4))
+        nose.curve(to:CGPoint(x:-11.4,y:0.5),controlPoint1:CGPoint(x:-8.45,y:10.2),controlPoint2:CGPoint(x:-8.33,y:2.96))
+        nose.curve(to:CGPoint(x:-10.11,y:-2.37),controlPoint1:CGPoint(x:-13.23,y:-1.0),controlPoint2:CGPoint(x:-12.04,y:-2.7))
+        nose.curve(to:CGPoint(x:-3.02,y:7.8),controlPoint1:CGPoint(x:-4.5,y:-2.26),controlPoint2:CGPoint(x:-3.96,y:3.3))
+        nose.close()
+        contour(nose,fill:c(0x9dd0c2),stroke:shade,width:0.88)
+        line([CGPoint(x:-8.4,y:5.3),CGPoint(x:-9.23,y:2.75),CGPoint(x:-10.13,y:1.43)],shine.withAlphaComponent(0.66),0.90)
+        oval(-13.2-puff*0.65,0.67,4.15+puff*1.18,3.45+puff*0.28,jade)
+        oval(-12.93-puff*0.59,1.19,1.48+puff*0.67,1.24+puff*0.65,ink)
+        line([CGPoint(x:-7.4,y:0.25),CGPoint(x:-5.1,y:-0.03),CGPoint(x:-2.25,y:1.05)],shade,0.69)
         if puff>0.06 {
-            line([CGPoint(x:-12.0,y:2.2),CGPoint(x:-14.25,y:2.45)],shine.withAlphaComponent(puff*0.65),0.62)
+            line([CGPoint(x:-13.2,y:2.2),CGPoint(x:-15.13,y:2.45)],shine.withAlphaComponent(puff*0.67),0.61)
+        }
+        for i in 0..<3 {
+            let j=CGFloat(i)
+            let a=time*0.66+j*2.094
+            let x=cos(a)*24.3,y=9+sin(a)*22.4
+            let r=0.9+0.62*max(0,sin(time*3+j))
+            let mist=shine.withAlphaComponent(0.49+0.22*halo)
+            line([CGPoint(x:x-r,y:y),CGPoint(x:x+r,y:y)],mist,0.70)
+            line([CGPoint(x:x,y:y-r),CGPoint(x:x,y:y+r)],mist,0.70)
         }
 
         for (i,b) in Self.squidBubbles(at:time).enumerated() {
