@@ -320,6 +320,7 @@ final class DockWinterView: NSView {
     }
     static func shopScale(_ usual: CGFloat) -> CGFloat { usual*1.28 }
     private var last: Double?
+    private var nextDockPaint: Double?
     private var weatherStart: Double?
     private(set) var weatherTime: CGFloat=0
     private(set) var leafLitter=DockLeafLitter()
@@ -335,6 +336,7 @@ final class DockWinterView: NSView {
     var sceneBuildingCenters: [CGFloat] { Self.buildingCenters(left:Self.trafficInset,span:bounds.width-2*Self.trafficInset) }
     private let powderInset:CGFloat=0
     private var falling: [FallingGrain] = []
+    var omitAirborneGrainsInFixture=false
     private var cachedSceneryWidth: CGFloat = -1
     private var cachedMeltWidth: CGFloat = -1
     private var cachedMeltHem: CGPath?
@@ -412,7 +414,14 @@ final class DockWinterView: NSView {
                 falling[i]=f
             }
         }
-        needsDisplay=true
+        // Keep state and animation timing at full fidelity even when covered,
+        // but don't ask the compositor to paint invisible frames.
+        let fullyCovered=snowClip?.isEmpty == true
+        if !fullyCovered, nextDockPaint.map({ time+0.0001 >= $0 }) ?? true {
+            let interval=1.0/24.0
+            nextDockPaint=max(time-interval,nextDockPaint ?? time)+interval
+            needsDisplay=true
+        } else if fullyCovered { nextDockPaint=nil }
     }
 
     func sweep(from: CGPoint,to: CGPoint,shovel: Bool) {
@@ -2612,6 +2621,16 @@ final class DockWinterView: NSView {
         let base=ground
         let t=model.clock
         guard let g=NSGraphicsContext.current?.cgContext else { return }
+        // The scene is a hand-drawn overlay, not part of a player's window.
+        // Clip buildings, residents and snow alike at the real window border.
+        g.saveGState()
+        defer { g.restoreGState() }
+        if let snowClip {
+            guard !snowClip.isEmpty else { return }
+            g.addPath(snowClip)
+            g.clip()
+        }
+
         let ledge=CGRect(x:0,y:base,width:w,height:1)
         let continuous=model.banks.map { max(1.15,$0) }
         if w != cachedMeltWidth {
@@ -2650,7 +2669,6 @@ final class DockWinterView: NSView {
             }
         }
         g.saveGState()
-        if let snowClip { g.addPath(snowClip);g.clip() }
         func landingHeight(_ u: CGFloat) -> CGFloat {
             1.6+model.surface(at:u)*0.85
         }
@@ -2808,8 +2826,7 @@ final class DockWinterView: NSView {
         }
 
         g.saveGState()
-        if let snowClip { g.addPath(snowClip);g.clip() }
-        for (i,f) in falling.enumerated() {
+        for (i,f) in falling.enumerated() where !omitAirborneGrainsInFixture {
             let drift=DockWeather.snowDrift(at:weatherTime,x:f.x/w,radius:f.radius)
             if i%2==0,abs(drift)>100 {
                 let l=drift*0.045

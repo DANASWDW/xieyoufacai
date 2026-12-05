@@ -615,6 +615,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let tallPeople=syntheticScene.snowmen(on:620)
         guard (3...6).contains(tallPeople.count),tallPeople.allSatisfy({ $0.y<594 })
         else { finish("maximized window snowmen missing or overlapping the system menu bar") }
+        let musicSample:[WindowLedges.Window]=[
+            .init(id:710,rect:CGRect(x:64,y:-169,width:1337,height:1032)),
+            .init(id:711,rect:CGRect(x:1036,y:806,width:334,height:50)),
+            .init(id:712,rect:CGRect(x:204,y:-29,width:1057,height:752))
+        ]
+        guard WindowLedges.musicAuxiliaryIDs(musicSample)==Set([710,711]),
+              WindowLedges.musicAuxiliaryIDs([musicSample[2]]).isEmpty,
+              WindowLedges.project(musicSample.filter{ !WindowLedges.musicAuxiliaryIDs(musicSample).contains($0.id) },
+                                   size:CGSize(width:1470,height:956)).map(\.id)==[712]
+        else { finish("NetEase transparent helper can become a phantom snow ledge") }
+        let protectedDock=DockWinterView(frame:CGRect(x:0,y:0,width:500,height:180))
+        protectedDock.protectWindows([CGRect(x:0,y:0,width:250,height:180)],frame:protectedDock.frame)
+        protectedDock.advance(at:0,density:150)
+        guard let clipped=protectedDock.bitmapImageRepForCachingDisplay(in:protectedDock.bounds) else { finish("Dock clip fixture unavailable") }
+        protectedDock.cacheDisplay(in:protectedDock.bounds,to:clipped)
+        let cx=clipped.pixelsWide/4,cy=clipped.pixelsHigh-Int(43*CGFloat(clipped.pixelsHigh)/180)-1
+        guard (clipped.colorAt(x:cx,y:cy)?.alphaComponent ?? 0)<0.01,
+              (clipped.colorAt(x:3*cx,y:cy)?.alphaComponent ?? 0)>0.5
+        else { finish("Dock overlays protected window content or hides the uncovered snow") }
         let sample=WindowLedges.airborneMask(size:CGSize(width:320,height:180),origin:CGPoint(x:30,y:40),
             appWindows:[CGRect(x:100,y:80,width:100,height:75),CGRect(x:140,y:96,width:115,height:74)])
         guard sample?.contains(CGPoint(x:15,y:15))==true,
@@ -630,13 +649,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { finish("window snow leaves a corner gap or hangs off the edge") }
 
         guard let dock=dockStage, dock.isVisible, dock.ignoresMouseEvents,
-              let dockView=dock.contentView as? DockWinterView,
+              dock.contentView is DockWinterView,
               dock.frame.height==DockWinterLayout.height, DockWinterLayout.frame()==dock.frame,
               NSScreen.screens.contains(where:{ $0.frame.intersects(dock.frame) && dock.frame.minY + DockWinterLayout.base >= $0.visibleFrame.minY }),
               DockWinterView.buildings == [.rock,.moai,.pineapple,.krab,.bucket,.dome,.boatingSchool],
               DockWinterView.buildingCenters(left:0,span:1000).last==810,
               DockWinterView.dogCount==3
         else { finish("Dock winter overlay outside its safe lane") }
+        let dockView=DockWinterView(frame:CGRect(origin:.zero,size:dock.frame.size))
+        dockView.omitAirborneGrainsInFixture=true
+
         let strides=(0..<160).map { ResidentStride(CGFloat($0)/40) }
         guard ResidentStride.walkingSpeed==96, ResidentStride.stepDistance==46,
               strides.allSatisfy({ s in

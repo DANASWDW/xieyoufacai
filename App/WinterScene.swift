@@ -35,6 +35,34 @@ enum WindowLedges {
         let rect: CGRect
     }
 
+    /// The Mac NetEase app publishes a transparent outer shell and a floating
+    /// control strip as regular CG windows. Only the actual content window
+    /// should be decorated. Characterize the shell by geometry and its owner,
+    /// not by a localized title or by inspecting the window contents.
+    static func musicAuxiliaryIDs(_ ordered: [Window]) -> Set<UInt32> {
+        var ignored=Set<UInt32>()
+        for (index,window) in ordered.enumerated() {
+            let r=window.rect
+            if r.height<=72,r.width>=r.height*4.2 {
+                ignored.insert(window.id)
+                continue
+            }
+            let area=r.width*r.height
+            guard area>0 else { continue }
+            for other in ordered.dropFirst(index+1) {
+                let child=other.rect
+                guard child.width>=360,child.height>=270 else { continue }
+                let childArea=child.width*child.height
+                if area>=childArea*1.21, area<=childArea*2.9,
+                   r.insetBy(dx:22,dy:22).contains(child) {
+                    ignored.insert(window.id)
+                    break
+                }
+            }
+        }
+        return ignored
+    }
+
     static func screenWindows(in frame: CGRect, testWindow: UInt32? = nil) -> [Window] {
         guard let primary=NSScreen.screens.first else { return [] }
         let records=CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String:Any]] ?? []
@@ -42,17 +70,32 @@ enum WindowLedges {
         let normal=Int(CGWindowLevelForKey(.normalWindow))
         let accepted=Set([normal,Int(CGWindowLevelForKey(.floatingWindow)),
                           Int(CGWindowLevelForKey(.modalPanelWindow)),Int(CGWindowLevelForKey(.utilityWindow))])
-        return records.compactMap { w in
+        var acceptedWindows:[Window]=[]
+        var knownMusicPIDs:[Int32:Bool]=[:]
+        var musicByPID:[Int32:[Window]]=[:]
+        for w in records {
             guard let level=w[kCGWindowLayer as String] as? Int,accepted.contains(level),
                   let id=(w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  ((w[kCGWindowOwnerPID as String] as? Int) != own || level==normal || id==testWindow),
+                  let pid=(w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  (Int(pid) != own || level==normal || id==testWindow),
                   (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0.04,
                   let box=w[kCGWindowBounds as String] as? [String:Any],
                   let q=CGRect(dictionaryRepresentation:box as CFDictionary)
-            else { return nil }
+            else { continue }
             let rect=CGRect(x:q.minX-frame.minX,y:primary.frame.maxY-q.maxY-frame.minY,width:q.width,height:q.height)
-            return Window(id:id,rect:rect)
+            let window=Window(id:id,rect:rect)
+            acceptedWindows.append(window)
+            if (w[kCGWindowOwnerName as String] as? String)?.localizedCaseInsensitiveContains("neteasemusic")==true {
+                let isMusic=knownMusicPIDs[pid] ??
+                    (NSRunningApplication(processIdentifier:pid)?.bundleIdentifier=="com.netease.163music")
+                knownMusicPIDs[pid]=isMusic
+                if isMusic { musicByPID[pid,default:[]].append(window) }
+            }
         }
+        var ignored=Set<UInt32>()
+        for family in musicByPID.values { ignored.formUnion(musicAuxiliaryIDs(family)) }
+        return acceptedWindows.filter { !ignored.contains($0.id) }
+
     }
 
     static func visible(in frame: CGRect, testWindow: UInt32?) -> [IceLedge] {
