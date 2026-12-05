@@ -24,6 +24,7 @@ jobs:
       - run: xcrun swiftc App/ProjectRuntime.swift Tests/ProjectRuntimeSpec.swift -o /tmp/xieyoufacai-runtime && /tmp/xieyoufacai-runtime
       - run: xcrun swiftc App/DockPatrick.swift Tests/DockPatrickSpec.swift -o /tmp/xieyoufacai-patrick && /tmp/xieyoufacai-patrick
       - run: xcrun swiftc App/WindowSnowmen.swift Tests/WindowSnowmenSpec.swift -o /tmp/xieyoufacai-window-snowmen && /tmp/xieyoufacai-window-snowmen
+      - run: xcrun swiftc -O App/DockResidents.swift App/DockCommerce.swift Tests/DockRosterSpec.swift -o /tmp/xieyoufacai-dock-roster && /tmp/xieyoufacai-dock-roster
       - run: node --test Tests/core.test.cjs && node Tests/preview-smoke.cjs
       - name: Package verified build
         shell: bash

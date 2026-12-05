@@ -371,7 +371,7 @@ final class DockWinterView: NSView {
         let sceneActors: Set<DockResident> = [.star,.gary]
         let clearing=patrick.wantsRoad || patrick.onRoad
         let shoppers=commerce.step(dt,layout:commerceLayout,date:date,elapsed:weatherTime,vehicle:model.roadOccupied,
-                                   avoid:neighbors.actors.union(sceneActors),pauseAdmissions:clearing)
+                                   avoid:neighbors.actors.union([.star]),pauseAdmissions:clearing)
         let people=neighbors.step(dt,centers:sceneBuildingCenters,width:bounds.width,
                                   vehicle:model.roadOccupied,avoid:commerce.actors.union(sceneActors),pauseAdmissions:clearing)
         let safe = !model.roadOccupied && commerce.actors.isEmpty && neighbors.actors.isEmpty
@@ -1300,6 +1300,11 @@ final class DockWinterView: NSView {
         }
         let stride=ResidentStride(gait)
         let phase=stride.sine
+        if r.isGuestSprite {
+            guestSprite(r,stride:stride)
+            if wearScarf { pose(stride.torsoShift,stride.torsoLift) { newYearScarf(r,stride:stride) } }
+            return
+        }
         let base: NSColor
         switch r {
         case .sponge: base=paint(0xffdb54)
@@ -1319,6 +1324,7 @@ final class DockWinterView: NSView {
         case .flyingDutchman: base=paint(0x86e4b4)
         case .frenchNarrator: base=paint(0xcbb75c)
         case .fish: base=paint(0x9c83d7)
+        default: return
         }
         oval(-10,-2,20,4,ink.withAlphaComponent(0.29))
         if r == .gary {
@@ -1429,6 +1435,134 @@ final class DockWinterView: NSView {
                 arms(5.8,13,8.8,1.8,base)
             }
             if wearScarf { newYearScarf(r,stride:stride) }
+        }
+    }
+
+    private func guestSprite(_ role: DockResident, stride: ResidentStride) {
+        let c=Self.hotDogColor
+        func path(_ coords:[(CGFloat,CGFloat)],_ color:NSColor,_ weight:CGFloat) {
+            line(coords.map { CGPoint(x:$0.0,y:$0.1) },color,weight)
+        }
+        func shape(_ coords:[(CGFloat,CGFloat)],_ color:NSColor) {
+            poly(coords.map { CGPoint(x:$0.0,y:$0.1) },color)
+        }
+        func eyes(_ y:CGFloat,_ spacing:CGFloat=2.9) {
+            for x in [-spacing,spacing] {
+                oval(x-2.4,y,4.9,5.9,ink);oval(x-2,y+0.4,4,5.1,snow);oval(x+0.1,y+1.45,1.6,2.4,ink)
+            }
+        }
+        func head(_ color:NSColor, width:CGFloat=16, height:CGFloat=13, y:CGFloat=14) {
+            oval(-width/2,y,width,height,ink);oval(-width/2+0.8,y+0.7,width-1.6,height-1.3,color)
+        }
+        func coat(_ color:NSColor, width:CGFloat=13) {
+            box(-width/2,6,width,12,2,ink);box(-width/2+0.6,6.7,width-1.2,10.7,1.65,color)
+            for j in [-1.0,1.0] {
+                let hand=stride.handX(j)
+                path([(j*width/2,13),(j*(width/2+2.3)+hand*0.55,10),(j*(width/2+3.7)+hand,8+stride.handY(j))],color,1.8)
+            }
+        }
+        oval(-10,-1.6,20,3.3,ink.withAlphaComponent(0.23))
+        if role != .dirtyBubble && role != .spot {
+            for side in [-1.0,1.0] {
+                let x=stride.footX(side)+side*3
+                let lift=stride.footY(side)
+                path([(side*2.7,8),(x,1+lift)],ink,2.2)
+                oval(x-1.7,lift-0.2,4.5,2.1,ink)
+            }
+        }
+        pose(stride.torsoShift,stride.torsoLift) {
+            switch role {
+            case .squilliam:
+                coat(c(0x8d293f))
+                head(c(0x87c8b2),width:18,height:15)
+                eyes(19)
+                path([(-5.4,24.7),(-2.8,26.0),(0,25.1),(4.9,26.2)],ink,2.1)
+                oval(-1.4,15.5,5.5,6.9,c(0x79bba6));path([(-5,16),(-2,15),(1,15.7)],ink,0.72)
+                path([(-4,14),(0,10),(3,14)],gold,0.85)
+            case .doodleBob:
+                shape([(-8,6),(-8.7,25),(-5,27),(3,25.9),(8.3,27),(8,7)],ink)
+                shape([(-7,7),(-7.4,24),(-4.8,25.7),(2.9,24.4),(7.2,25.5),(6.7,8)],c(0xf4f0db))
+                eyes(17.8,2.8)
+                path([(-5,15.8),(-2,14.7),(1,15.8),(4,14.55)],ink,0.92)
+                path([(7.6,12),(13.0,18.4),(14.4,23.0)],gold,2.4)
+                shape([(14,22.2),(15.7,25.5),(15.4,21.2)],ink)
+                path([(-5,22),(-4,22.5),(-5,23.7)],c(0x736666),0.68)
+            case .manRay:
+                coat(c(0x344b8e),width:16)
+                head(c(0x7253b5),width:18,height:14)
+                shape([(-9,19),(-6,26),(-3,29),(0,25),(4,29),(9,23),(8,18)],c(0x533c9a))
+                box(-5.9,19,11.7,3,1,c(0x9bddfa));path([(-1.2,19),(0.9,22)],ink,1.02)
+                box(-5.7,9,11.4,1.65,0.38,c(0xf0bf59))
+            case .dirtyBubble:
+                oval(-11,6,22,23,ink);oval(-10.5,7,21,21.5,c(0x9c6945));oval(-9.6,12.4,18.2,15.5,c(0xbe8d61))
+                oval(-7.1,21.7,5,3.9,c(0xf8d4a0));eyes(16.9)
+                path([(-5,17),(-3.4,18.7),(0,17.9),(4.4,18.4)],c(0x5a322c),0.93)
+                path([(-4,13),(1,11.4),(5,13.7)],ink,1.1)
+            case .bubbleBuddy:
+                let pale=c(0x9ce8ff), ring=c(0x61b6d6)
+                oval(-7.8,6,15.6,14.4,ring);oval(-7,6.7,14,12.5,pale)
+                oval(-9,14,18,14.5,ring);oval(-8.1,14.8,16.2,12.8,pale)
+                oval(-5.9,23.1,4.2,2.9,snow);eyes(18.0)
+                path([(-7.5,11),(-10,8.7)],pale,2.8);path([(7,11.8),(9.2,10)],pale,2.8)
+                path([(-3,15.8),(0,14.7),(3,15.8)],ring,0.86)
+            case .jenkins:
+                coat(c(0x80734b),width:13.9)
+                head(c(0xa8a766),width:16.2,y:14)
+                box(-9.2,24,18.4,2.2,0.8,c(0x806344))
+                box(-5.5,25.5,11,4.0,0.72,c(0x987b57))
+                eyes(17.5,2.9)
+                path([(-5,16.5),(-3.2,15.4),(-0.2,16.4),(2,15.4),(5,16.4)],snow,1.2)
+                path([(9,11),(11,1)],c(0x88614b),1.2)
+            case .grandma:
+                coat(c(0xa87da5),width:15)
+                head(c(0xefc066),width:16,y:14)
+                oval(-7,24,14.1,4.5,c(0xb9b5ce));oval(-4.1,26.4,8.2,4.6,c(0xc9c6d9))
+                eyes(17.9)
+                for x in [-3.2,2.1] {
+                    let glasses=NSBezierPath(ovalIn:CGRect(x:x-2.3,y:18.1,width:5,height:4.1))
+                    c(0x80485e).setStroke();glasses.lineWidth=0.7;glasses.stroke()
+                }
+                oval(-2.4,14.9,4.8,1.65,c(0xc16674))
+            case .spot:
+                let green=c(0xafcf6d)
+                oval(-11,2.5,22,13,ink);oval(-10,3.2,20,11.8,green)
+                oval(1.5,9,12,10,green)
+                shape([(3,16),(2,20),(6,17)],c(0x76a653));shape([(9,16),(12,20),(13,17)],c(0x76a653))
+                oval(6.1,13.1,2.0,2.6,ink);oval(10.0,13.4,1.75,2.2,ink)
+                for x in [-6.3,-2.3,3.3] { oval(x,8.7,2.3,1.8,c(0x678d58)) }
+                for x in [-7.2,3.8] { oval(x+stride.footX(x<0 ? -1:1)*0.4,1,4.7,3.6,green) }
+                oval(6.8,9.5,4.1,1.4,red)
+            case .strangler:
+                coat(c(0x3a7b99),width:16.5)
+                head(c(0x87aa7e),width:17.6,height:14)
+                box(-8.2,24,16.4,2.7,1.2,c(0x5b7087));box(-7.1,20.5,14.2,2.4,1,c(0x4e6851))
+                eyes(19.0)
+                path([(-4,16),(-2,16.8),(2,16),(4,16.5)],ink,1.05)
+                box(-6,7.3,12,1.8,0.4,c(0xc0ab6b))
+            case .kingNeptune:
+                coat(c(0x78b7a0),width:16.5)
+                head(c(0x93d6b0),width:17.2,height:13.3)
+                shape([(-8,23.8),(-7,30),(-4,27),(0,31),(3,27),(7,30),(8,23.8)],gold)
+                eyes(18.8)
+                shape([(-7,17),(-3,15.7),(0,17),(3,15.7),(7,17),(3.7,11.2),(0,9),(-4,11.6)],c(0xcf635c))
+                path([(11,7),(11,25),(8.7,25),(8.7,28)],gold,1.35)
+                path([(11,24.6),(13.6,24.6),(13.6,28)],gold,1.35)
+            case .kevin:
+                coat(c(0xc2b476),width:11.5)
+                box(-5.7,10,11.4,18.4,4.8,ink)
+                box(-4.9,10.6,9.8,17.1,4.25,c(0x93be67))
+                eyes(19.0,2)
+                path([(-4,26),(0,29),(4,26.5)],c(0xf1c857),1.3)
+                for x in [-3.2,2.6] { oval(x,13,1.1,1.15,c(0x639454)) }
+            case .fred:
+                coat(c(0x9c773d))
+                head(c(0x8eab75),width:16,height:13.6)
+                shape([(-7,18),(-12,22.8),(-11,16)],c(0x6b8d6c))
+                eyes(18.6)
+                path([(-2.6,16),(0.1,15.3),(3.8,16)],ink,0.83)
+                box(-3.5,6.4,3.8,2.2,0.65,snow)
+            default: break
+            }
         }
     }
 
@@ -2575,7 +2709,7 @@ final class DockWinterView: NSView {
         let burgerY=Self.hotDogCenter(base:base,scale:schoolScale,width:w,time:weatherTime+0.7)
         pose(schoolX,burgerY,schoolScale,schoolScale) { floatingHotDog(at:weatherTime+0.7,burger:true) }
         paintPatrick(base:base,scale:buildingScale)
-        paintGary(base:base,scale:buildingScale)
+        if !commerce.actors.contains(.gary) { paintGary(base:base,scale:buildingScale) }
         let business=commerceLayout
         let homeScale=business.unit*0.75
         for home in business.homes {

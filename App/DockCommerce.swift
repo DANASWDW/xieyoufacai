@@ -93,6 +93,11 @@ struct DockCommerce {
     private(set) var poster: Poster?
     private(set) var mailPending=0
     private(set) var served=0
+    private(set) var servedActors: Set<DockResident>=[]
+    private(set) var returnedActors: Set<DockResident>=[]
+    private var tripsForActor: [DockResident:Int]=[:]
+    // Patrick has his own rooftop-to-counter route. Everyone else rotates here.
+    static let rotatingBuyers=Set(DockResident.allCases.filter { $0 != .star })
     private(set) var mailed=0
     private(set) var returned=0
     private var width: CGFloat=0
@@ -124,12 +129,14 @@ struct DockCommerce {
         let blocked=actors.union(avoid)
         let occupiedDoors=Set(customers.filter(Self.isAtDoor).map(\.home))
         var open:[(DockResident,Home)]=[]
-        for r in DockResident.allCases where r != .crab && !blocked.contains(r) {
+        for r in DockResident.allCases where Self.rotatingBuyers.contains(r) && !blocked.contains(r) {
             guard (r.rawValue%2==0)==left else { continue }
             let home=available[(r.rawValue/2)%available.count]
             if !occupiedDoors.contains(home.id) { open.append((r,home)) }
         }
-        return open.isEmpty ? nil : open[pick(open.count)]
+        guard let priority=open.map({tripsForActor[$0.0,default:0]}).min() else { return nil }
+        let first=open.filter { tripsForActor[$0.0,default:0]==priority }
+        return first[pick(first.count)]
     }
     private mutating func pick(_ n: Int) -> Int {
         random ^= random << 13; random ^= random >> 7; random ^= random << 17
@@ -235,6 +242,8 @@ struct DockCommerce {
                 if p.age>=1.85+CGFloat(p.actor.rawValue%4)*0.12 && abs(p.x-layout.shop)<0.5 {
                     p.phase = .eating; p.age=0
                     served+=1
+                    servedActors.insert(p.actor)
+                    tripsForActor[p.actor,default:0]+=1
                 }
             case .eating:
                 p.depth=max(-5,p.depth-dt*44)
@@ -258,6 +267,7 @@ struct DockCommerce {
             customers[i]=p
         }
         let finished=customers.count
+        returnedActors.formUnion(customers.filter { $0.phase == .entering && $0.age>=Self.doorTime }.map(\.actor))
         customers.removeAll { $0.phase == .entering && $0.age>=Self.doorTime }
         returned+=finished-customers.count
         if var trip=poster {

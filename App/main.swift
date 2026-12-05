@@ -669,12 +669,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        var guestArt = Set<Data>()
+        for r in DockResident.allCases where r.isGuestSprite {
+            guard let sample=dockView.residentSample(r,steps:0.34),
+                  let png=sample.representation(using:.png,properties:[:]),
+                  guestArt.insert(png).inserted
+            else { finish("added buyer has no distinct rendered sprite") }
+        }
+        guard guestArt.count==12 else { finish("the extended resident cast is incomplete") }
         var neighborhood=DockNeighborhood(seed:2546)
         var traffic=DockWinterModel()
         var sightings=Set<DockResident>(), doorsSeen=Set<Int>()
         var visited=false, returned=false, sawSleigh=false, sawPlow=false
         var leftEnd=false, rightEnd=false
-        for _ in 0..<36000 {
+        for _ in 0..<60000 {
             let blocked = traffic.roadOccupied
             let occupied=neighborhood.step(0.035,centers:dockView.sceneBuildingCenters,
                                            width:dockView.bounds.width,vehicle:blocked)

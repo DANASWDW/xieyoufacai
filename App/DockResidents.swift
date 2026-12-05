@@ -2,14 +2,16 @@ import AppKit
 
 enum DockResident: Int, CaseIterable {
     case sponge, star, squid, crab, plankton, sandy, gary, pearl, karen, larry, puff, bubbleBass, mermaidMan, barnacleBoy, flyingDutchman, frenchNarrator, fish
+    case squilliam, doodleBob, manRay, dirtyBubble, bubbleBuddy, jenkins, grandma, spot, strangler, kingNeptune, kevin, fred
+    var isGuestSprite: Bool { rawValue >= Self.squilliam.rawValue }
     var home: Int {
         switch self {
         case .star: return 0
-        case .squid: return 1
-        case .sponge,.gary: return 2
-        case .crab,.pearl,.larry,.bubbleBass: return 3
-        case .plankton,.karen: return 4
-        case .sandy,.puff: return 5
+        case .squid,.squilliam: return 1
+        case .sponge,.gary,.grandma,.doodleBob: return 2
+        case .crab,.pearl,.larry,.bubbleBass,.fred,.strangler: return 3
+        case .plankton,.karen,.spot,.dirtyBubble: return 4
+        case .sandy,.puff,.jenkins,.kevin: return 5
         default: return 6
         }
     }
