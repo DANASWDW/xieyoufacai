@@ -71,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var sceneWindows: [WindowLedges.Window] = []
     private var protectionCadence = SceneCadence(interval: WindowLedges.refreshInterval)
     private var immersive = true
-    private var videoScene = false
+    private var videoScene = true
     private var dockWinter = true
     private var dockStage: NSWindow?
     private var dockCadence = SceneCadence(interval: 1.15)
@@ -122,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         default: density=150
         }
         if defaults.object(forKey:"fullScreenSnow") != nil { immersive=defaults.bool(forKey:"fullScreenSnow") }
-        videoScene=defaults.bool(forKey:"videoScene")
+        if defaults.object(forKey:"videoScene") != nil { videoScene=defaults.bool(forKey:"videoScene") }
         if defaults.object(forKey:"windowLightMode") != nil {
             lightsMode=min(2,max(0,defaults.integer(forKey:"windowLightMode")))
         } else if defaults.bool(forKey:"warmLights") { lightsMode=2 }
@@ -572,7 +572,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two red-hat snowmen, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, real window snowman tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two red-hat snowmen, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, three to six per-window snowmen and real-window group tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -600,6 +600,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               cut.first?.roundLeft==false,cut.first?.roundRight==true,
               maxed.first?.roundLeft==false,maxed.first?.roundRight==false
         else { finish("rounding or occlusion on window corners is wrong") }
+        let syntheticFrame=CGRect(x:0,y:0,width:900,height:600)
+        let syntheticScene=FrostScene(parent:CALayer())
+        syntheticScene.update(at:0,frame:syntheticFrame,force:true,desktopWindows:many)
+        guard many.allSatisfy({ (3...6).contains(syntheticScene.snowmen(on:$0.id).count) }),
+              Set(many.map { syntheticScene.figureStyles(on:$0.id).count }).count>=3,
+              many.contains(where:{ window in
+                  let groups=Dictionary(grouping:syntheticScene.figureStyles(on:window.id),by:\.group)
+                  return groups.values.contains(where:{ $0.count==2 && $0[0].height != $0[1].height })
+              })
+        else { finish("not every visible window got three to six varied snowmen") }
+        syntheticScene.update(at:0.4,frame:syntheticFrame,force:true,
+                              desktopWindows:[.init(id:620,rect:CGRect(x:18,y:264,width:880,height:355))])
+        let tallPeople=syntheticScene.snowmen(on:620)
+        guard (3...6).contains(tallPeople.count),tallPeople.allSatisfy({ $0.y<594 })
+        else { finish("maximized window snowmen missing or overlapping the system menu bar") }
         let sample=WindowLedges.airborneMask(size:CGSize(width:320,height:180),origin:CGPoint(x:30,y:40),
             appWindows:[CGRect(x:100,y:80,width:100,height:75),CGRect(x:140,y:96,width:115,height:74)])
         guard sample?.contains(CGPoint(x:15,y:15))==true,
@@ -1478,7 +1493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let os=list.first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }
                 finish("window geometry not detected: status=\(fixture.isVisible) layer=\(String(describing:os?[kCGWindowLayer as String])) bounds=\(String(describing:os?[kCGWindowBounds as String])) snowField=\(frostField.frame)")
             }
-            guard frost.hasSnowman, frost.bankDepth(on:id)>=2.7 else { finish("new window lacked instant snow") }
+            guard (3...6).contains(frost.snowmen(on:id).count), frost.bankDepth(on:id)>=2.7 else { finish("new window lacked instant snow") }
             guard frost.wrapsCorners(on:id) else { finish("real app window corners are not wrapped") }
             let clock=ProcessInfo.processInfo.systemUptime-startTime
             refreshAirborneProtection(at:clock,force:true)
@@ -1492,7 +1507,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 finish("real window is not in front of particles, or its interior is not protected: background=\(String(describing:index(background))), app=\(String(describing:index(fixture))), foreground=\(String(describing:index(frostField)))")
             }
 
-            let previousX=frost.snowmanPosition().x
+            let previousXs=frost.snowmen(on:id).map(\.x)
+            let previousStyles=frost.figureStyles(on:id)
+            guard Set(previousStyles.map(\.height)).count>1
+            else { finish("window snowmen have no size variety") }
             let oldDepth=frost.bankDepth(on:id)
             for _ in 0..<15 { _=frost.catchFlake(x:ledge.midX,from:ledge.minY+4,to:ledge.minY-2) }
             guard frost.bankDepth(on:id)>oldDepth else { finish("snow did not accumulate on the ledge") }
@@ -1505,8 +1523,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fixture.makeKeyAndOrderFront(nil)
             func verifyMoved(_ n: Int) {
                 frost.update(at:t+1+Double(n)*0.3,frame:frostField.frame)
-                if let updated=frost.tracked(id), updated.minX>ledge.minX+20,
-                   abs(frost.snowmanPosition().x-(updated.minX+updated.width*0.64))<2 {
+                if let updated=frost.tracked(id), updated.minX>ledge.minX+20 {
+                    let moved=frost.snowmen(on:id)
+                    let drift=updated.minX-ledge.minX
+                    guard moved.count==previousXs.count,
+                          zip(moved,previousXs).allSatisfy({abs($0.x-$1-drift)<1.2}),
+                          frost.figureStyles(on:id).map(\.tint)==previousStyles.map(\.tint)
+                    else { finish("window movement reset or misplaced its snowman group") }
                     fixture.orderOut(nil); self.panel?.orderOut(nil)
                     self.toggleVideoScene()
                     guard self.frostFields.isEmpty, !self.fields.isEmpty else {
@@ -1515,7 +1538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     finish()
                 }
                 if n<6 { DispatchQueue.main.asyncAfter(deadline:.now()+0.19) { verifyMoved(n+1) }; return }
-                finish("snowman did not track the moved window: original=\(ledge), moved=\(String(describing:frost.tracked(id))), previousX=\(previousX), currentX=\(frost.snowmanPosition().x), fixture=\(fixture.frame)")
+                finish("snowman did not track the moved window: original=\(ledge), moved=\(String(describing:frost.tracked(id))), previousX=\(previousXs), currentX=\(frost.snowmen(on:id)), fixture=\(fixture.frame)")
             }
             DispatchQueue.main.asyncAfter(deadline:.now()+0.22) { verifyMoved(0) }
         }

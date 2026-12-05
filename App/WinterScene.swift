@@ -9,6 +9,8 @@ struct IceLedge: Equatable {
     let roundRight: Bool
     let visibleTop: [ClosedRange<CGFloat>]
     let visibleSnow: [CGRect]
+    let figureBlockers: [CGRect]
+    let hostsFigures: Bool
 
     var mainSpan: ClosedRange<CGFloat>? { visibleTop.max { $0.upperBound-$0.lowerBound < $1.upperBound-$1.lowerBound } }
     var hasClearRoad: Bool { visibleTop.count==1 && mainSpan == rect.minX...rect.maxX }
@@ -85,7 +87,7 @@ enum WindowLedges {
         ].filter { $0.width>0 && $0.height>0 }
     }
 
-    static func project(_ ordered: [Window], size: CGSize, testWindow: UInt32? = nil) -> [IceLedge] {
+    static func project(_ ordered: [Window], size: CGSize, testWindow: UInt32? = nil, figureOwners: Set<UInt32>? = nil) -> [IceLedge] {
         let bounds=CGRect(origin:.zero,size:size)
         var cover: [CGRect] = []
         var result: [IceLedge] = []
@@ -125,8 +127,10 @@ enum WindowLedges {
                 }
             }
             if !parts.isEmpty,!visible.isEmpty {
+                let figureZone=CGRect(x:left,y:y-23,width:width,height:82)
+                let blockers=window.id == testWindow ? [] : cover.filter { $0.intersects(figureZone) }
                 let ice=IceLedge(id:window.id,rect:ledge,radius:radius,roundLeft:roundLeft,roundRight:roundRight,
-                                 visibleTop:parts,visibleSnow:visible)
+                                 visibleTop:parts,visibleSnow:visible,figureBlockers:blockers,hostsFigures:figureOwners?.contains(window.id) ?? true)
                 if window.id == testWindow { result.insert(ice,at:0) } else { result.append(ice) }
             }
         }
@@ -146,10 +150,13 @@ final class FrostScene {
         let shade: CAShapeLayer
         let ice: CAShapeLayer
         let bulbs: [CAShapeLayer]
+        let figures: CALayer
+        var people: [CALayer]
+        var placements: [WindowSnowmen.Figure]
     }
     private var banks: [UInt32:Bank] = [:]
     private let root=CALayer()
-    private let man=CALayer()
+    private static let portraits = (0..<4).map { makeMan(tint:$0) }
     private let truck=CALayer()
     private struct Lap { let id:UInt32; let started:Double; var lastBin:Int }
     private var lap: Lap?
@@ -166,8 +173,10 @@ final class FrostScene {
     private let warmTint=CGColor(red:1,green:0.74,blue:0.38,alpha:1)
     var testWindow: UInt32?
     var lightsMode = 0
-    var hasSnowman: Bool { !man.isHidden }
-    func snowmanPosition() -> CGPoint { man.position }
+    func snowmen(on id: UInt32) -> [CGPoint] {
+        banks[id]?.people.filter { !$0.isHidden }.map(\.position) ?? []
+    }
+    func figureStyles(on id: UInt32) -> [WindowSnowmen.Figure] { banks[id]?.placements ?? [] }
     func bankDepth(on id: UInt32) -> CGFloat { banks[id]?.depths.max() ?? 0 }
     func tracked(_ id: UInt32) -> CGRect? { banks[id]?.ledge.rect }
     func wrapsCorners(on id: UInt32) -> Bool {
@@ -184,14 +193,6 @@ final class FrostScene {
         root.frame=parent.bounds
         root.zPosition=3
         parent.addSublayer(root)
-        man.bounds=CGRect(x:0,y:0,width:47,height:63)
-        man.anchorPoint=CGPoint(x:0.5,y:0.03)
-        man.contentsGravity = .resizeAspect
-        man.contents=Self.makeMan()
-        man.contentsScale=2
-        man.isHidden=true
-        man.zPosition=6
-        root.addSublayer(man)
         let truckImg=Self.makeTruck()
         truck.bounds=CGRect(x:0,y:0,width:33,height:20)
         truck.contents=truckImg
@@ -211,7 +212,24 @@ final class FrostScene {
                 let local=desktopWindows.map {
                     WindowLedges.Window(id:$0.id,rect:$0.rect.offsetBy(dx:-frame.minX,dy:-frame.minY))
                 }
-                ledges=WindowLedges.project(local,size:frame.size,testWindow:testWindow)
+                let screens=NSScreen.screens.map(\.frame)
+                var owners=Set<UInt32>()
+                if screens.count>1 {
+                    let display=screens.first(where:{ $0.contains(CGPoint(x:frame.midX,y:frame.midY)) })
+                    func area(_ a:CGRect,_ b:CGRect) -> CGFloat {
+                        let rect=a.intersection(b)
+                        return rect.isNull ? 0 : rect.width*rect.height
+                    }
+                    for window in desktopWindows {
+                        let roof=window.rect.maxY
+                        let touchesTop=screens.filter { roof>$0.minY && roof<=$0.maxY+2 && area($0,window.rect)>0 }
+                        let candidates=touchesTop.isEmpty ? screens : touchesTop
+                        if let owner=candidates.max(by:{ area($0,window.rect)<area($1,window.rect) }),
+                           owner==display { owners.insert(window.id) }
+                    }
+                }
+                ledges=WindowLedges.project(local,size:frame.size,testWindow:testWindow,
+                                            figureOwners:screens.count>1 ? owners : nil)
             } else { ledges=WindowLedges.visible(in:frame,testWindow:testWindow) }
             root.frame=CGRect(origin:.zero,size:frame.size)
             let ids=Set(ledges.map(\.id))
@@ -219,6 +237,7 @@ final class FrostScene {
             for id in Array(banks.keys) where !ids.contains(id) {
                 if let gone=banks.removeValue(forKey:id) {
                     gone.layer.removeFromSuperlayer()
+                    gone.figures.removeFromSuperlayer()
                     if (gone.depths.max() ?? 0)>2.5 {
                         for i in 0..<4 {
                             emitSnow(x:gone.ledge.rect.minX+gone.ledge.rect.width*CGFloat(i+1)/5,
@@ -229,8 +248,11 @@ final class FrostScene {
             }
             for ledge in ledges {
                 if var old=banks[ledge.id] {
-                    changed = changed || old.ledge != ledge
-                    old.ledge=ledge
+                    if old.ledge != ledge || old.figures.frame != root.bounds {
+                        changed = true
+                        old.ledge=ledge
+                        layoutFigures(in:&old)
+                    }
                     banks[ledge.id]=old
                 } else {
                     let shade=CAShapeLayer(), snow=CAShapeLayer(), shine=CAShapeLayer()
@@ -253,16 +275,19 @@ final class FrostScene {
                     root.addSublayer(layer)
                     for l in [shade,snow,shine,ice]+bulbs { layer.addSublayer(l) }
                     let starting=(0..<40).map { i in 2.7 + 1.9*abs(sin(CGFloat(i)*0.37+CGFloat(ledge.id%7))) }
-                    banks[ledge.id]=Bank(ledge:ledge,depths:starting,layer:layer,mask:mask,snow:snow,shine:shine,shade:shade,ice:ice,bulbs:bulbs)
+                    let figures=CALayer()
+                    figures.zPosition=6
+                    root.addSublayer(figures)
+                    var bank=Bank(ledge:ledge,depths:starting,layer:layer,mask:mask,snow:snow,shine:shine,shade:shade,ice:ice,bulbs:bulbs,
+                                  figures:figures,people:[],placements:[])
+                    layoutFigures(in:&bank)
+                    banks[ledge.id]=bank
                 }
             }
             if let selected=ledges.first(where:{ $0.id == testWindow && $0.hasClearRoad })
                          ?? ledges.first(where:{ $0.rect.maxY < frame.height-60 && $0.rect.width>90 && $0.hasClearRoad }) {
                 focus=selected.id
-                let lx=selected.rect.minX+selected.rect.width*0.64
-                man.position=CGPoint(x:lx,y:selected.rect.minY+4)
-                man.isHidden=false
-            } else { focus=nil;man.isHidden=true }
+            } else { focus=nil }
             CATransaction.commit()
         }
         updateWindowPlow(at:now)
@@ -297,6 +322,17 @@ final class FrostScene {
                     icicles.closeSubpath()
                 }
                 bank.ice.path=icicles
+                for (figure,person) in zip(bank.placements,bank.people) {
+                    let u=min(1,max(0,(figure.x-r.minX)/r.width))
+                    let i=min(bank.depths.count-1,Int(u*CGFloat(bank.depths.count-1)))
+                    let edge=bank.ledge.edge(at:figure.x)
+                    if let y=WindowSnowmen.feet(for:figure,nominal:edge+min(7,bank.depths[i])-0.7,
+                                                ledge:r.minY,canvasHeight:root.bounds.height,blockers:bank.ledge.figureBlockers) {
+                        person.position=CGPoint(x:figure.x,y:y)
+                        person.isHidden=false
+                    } else { person.isHidden=true }
+                }
+
                 for (kind,lights) in bank.bulbs.enumerated() {
                     lights.isHidden = lightsMode == 0
                     if lightsMode != 0 {
@@ -314,11 +350,28 @@ final class FrostScene {
                     }
                 }
             }
-            if let focus,let bank=banks[focus] {
-                let i=Int(CGFloat(bank.depths.count-1)*0.64)
-                man.position=CGPoint(x:man.position.x,y:bank.ledge.rect.minY+bank.depths[i]-0.7)
-            }
             CATransaction.commit()
+        }
+    }
+
+    private func layoutFigures(in bank: inout Bank) {
+        bank.figures.frame=root.bounds
+        let ledge=bank.ledge
+        bank.placements=WindowSnowmen.figures(id:ledge.id,top:ledge.rect.minY,spans:ledge.visibleTop,
+                                             canvasHeight:root.bounds.height,blockers:ledge.figureBlockers)
+        if !ledge.hostsFigures { bank.placements=[] }
+        while bank.people.count<bank.placements.count {
+            let part=CALayer()
+            part.anchorPoint=CGPoint(x:0.5,y:0.026)
+            part.contentsGravity = .resizeAspect
+            part.contentsScale=2
+            bank.figures.addSublayer(part)
+            bank.people.append(part)
+        }
+        while bank.people.count>bank.placements.count { bank.people.removeLast().removeFromSuperlayer() }
+        for (placement,part) in zip(bank.placements,bank.people) {
+            part.contents=Self.portraits[placement.tint]
+            part.bounds=CGRect(x:0,y:0,width:placement.width,height:placement.height)
         }
     }
 
@@ -454,7 +507,7 @@ final class FrostScene {
         return nil
     }
 
-    private static func makeMan() -> CGImage? {
+    private static func makeMan(tint: Int) -> CGImage? {
         let w=94,h=126
         guard let g=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,
                              space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -470,7 +523,9 @@ final class FrostScene {
             g.setFillColor(c)
             g.addPath(CGPath(roundedRect:CGRect(x:x,y:y,width:w,height:h),cornerWidth:r,cornerHeight:r,transform:nil));g.fillPath()
         }
-        let black=color(0.05,0.10,0.20),red=color(0.77,0.12,0.22)
+        let black=color(0.05,0.10,0.20)
+        let trims=[color(0.82,0.14,0.24),color(0.15,0.57,0.68),color(0.23,0.55,0.31),color(0.69,0.32,0.64)]
+        let red=trims[tint]
         g.setStrokeColor(color(0.32,0.17,0.12));g.setLineWidth(1.65);g.setLineCap(.round)
         for sign in [-1.0,1.0] {
             let side:CGFloat=sign
