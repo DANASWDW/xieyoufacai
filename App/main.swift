@@ -473,7 +473,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
-        let many=(0..<12).map { i in WindowLedges.Window(id:UInt32(500+i),rect:CGRect(x:i*66+4,y:70,width:60,height:44)) }
+        var many: [WindowLedges.Window] = []
+        for i in 0..<12 {
+            let identifier = UInt32(500 + i)
+            let left = CGFloat(i * 66 + 4)
+            let rectangle = CGRect(x: left, y: 70.0, width: 60.0, height: 44.0)
+            many.append(WindowLedges.Window(id: identifier, rect: rectangle))
+        }
         let ledges=WindowLedges.project(many,size:CGSize(width:900,height:600))
         let maxed=WindowLedges.project([WindowLedges.Window(id:900,rect:CGRect(x:0,y:0,width:900,height:624))],
                                       size:CGSize(width:900,height:600))

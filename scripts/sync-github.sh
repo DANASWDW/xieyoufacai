@@ -27,7 +27,10 @@ elif [[ $# -ne 0 ]]; then
     echo 'Usage: scripts/sync-github.sh [--release]'
     exit 1
 fi
-git push --atomic origin "${push[@]}"
+# GitHub may coalesce events for a new branch and tag in one push.
+# Send the tag separately so the release workflow always sees a tag event.
+git push origin "${push[0]}"
+if [[ "${#push[@]}" -gt 1 ]]; then git push origin "${push[1]}"; fi
 local_head="$(git rev-parse HEAD)"
 remote_head="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
 [[ "$local_head" == "$remote_head" ]] || { echo 'Remote main differs after push.'; exit 1; }
