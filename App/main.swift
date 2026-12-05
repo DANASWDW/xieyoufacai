@@ -1236,7 +1236,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return light
         }
         let schoolY=DockWinterView.hotDogCenter(base:DockWinterLayout.base,scale:schoolScale,width:windWidth,time:0.7)
-        let patrickRoof=DockWinterLayout.base+34.5*scaleUnit
+        let patrickRoof=DockPatrick.hoverFeet(base:DockWinterLayout.base,scale:scaleUnit,time:0)
+        let patrickLater=DockPatrick.hoverFeet(base:DockWinterLayout.base,scale:scaleUnit,time:0.85)
+        guard patrickRoof-39*scaleUnit-DockWinterLayout.base>=18*scaleUnit,
+              abs(patrickRoof-patrickLater)>1.0,
+              patrickLater+67*scaleUnit<dockView.bounds.height
+        else { finish("Patrick does not float clearly above his rock or clips the overlay") }
         func painted(_ cx: CGFloat,_ cy: CGFloat,_ half: CGFloat,
                      _ qualifies:(NSColor)->Bool) -> Int {
             let a=max(0,Int((cx-half)*pixelScale)),b=min(rep.pixelsWide,Int((cx+half)*pixelScale)+1)
@@ -1251,9 +1256,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard roofLight(school,schoolY)>100,
               painted(school,schoolY,11*schoolScale, { $0.alphaComponent>0.8 && $0.redComponent>0.73 && $0.greenComponent>0.4 && $0.blueComponent<0.48 })>8,
               painted(centers[0],patrickRoof+22*scaleUnit,12*scaleUnit, { $0.alphaComponent>0.82 && $0.redComponent>0.83 && $0.greenComponent<0.74 && $0.blueComponent>0.50 })>10,
-              painted(centers[2]+DockWinterView.snailOffset(at:0)*scaleUnit,DockWinterLayout.base+18*scaleUnit,9*scaleUnit,
+              painted(DockWinterView.snailPositionX(pineapple:centers[2],shop:centers[3],scale:scaleUnit,time:0),DockWinterLayout.base+15*scaleUnit,9*scaleUnit,
                       { $0.alphaComponent>0.77 && $0.redComponent>0.78 && $0.greenComponent<0.78 && $0.blueComponent>0.51 })>7,
-              abs(DockWinterView.snailOffset(at:0)-DockWinterView.snailOffset(at:2))>3
+              DockWinterView.snailOffset(at:7)-DockWinterView.snailOffset(at:20)>40,
+              abs(DockWinterView.snailOffset(at:1)-DockWinterView.snailOffset(at:0))<5.1
         else { finish("the orbiting burger, pink Patrick or Gary shell was not rendered") }
         let cashLight=roofLight(centers[3],cashY)
         let spongeLight=roofLight(centers[2],spongeY)
@@ -1526,10 +1532,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let updated=frost.tracked(id), updated.minX>ledge.minX+20 {
                     let moved=frost.snowmen(on:id)
                     let drift=updated.minX-ledge.minX
+                    // WindowServer may round the frame differently after moving it
+                    // (e.g. 382 to 380 points). Small reflow is not a layout reset.
+                    let tolerance=max(1.2,abs(updated.width-ledge.width)+1)
                     guard moved.count==previousXs.count,
-                          zip(moved,previousXs).allSatisfy({abs($0.x-$1-drift)<1.2}),
+                          zip(moved,previousXs).allSatisfy({abs($0.x-$1-drift)<tolerance}),
                           frost.figureStyles(on:id).map(\.tint)==previousStyles.map(\.tint)
-                    else { finish("window movement reset or misplaced its snowman group") }
+                    else { finish("window movement reset or misplaced its snowman group: original=\(ledge) current=\(updated) previous=\(previousXs) moved=\(moved.map(\.x))") }
                     fixture.orderOut(nil); self.panel?.orderOut(nil)
                     self.toggleVideoScene()
                     guard self.frostFields.isEmpty, !self.fields.isEmpty else {

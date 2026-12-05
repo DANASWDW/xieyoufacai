@@ -2065,7 +2065,7 @@ final class DockWinterView: NSView {
         let home=sceneBuildingCenters[0]
         let shop=sceneBuildingCenters[3]
         let sidewalk=patrickSidewalk(home,width:bounds.width)
-        let roof=base+scale*34.5
+        let roof=DockPatrick.hoverFeet(base:base,scale:scale,time:weatherTime)
         let position=patrick.pose(home:home,sidewalk:sidewalk,shop:shop,roof:roof,ground:base+3)
         let hue=Self.hotDogColor
         let rose=hue(0xff83b8), petal=hue(0xffb7ce), cream=hue(0xffeafa)
@@ -2170,14 +2170,20 @@ final class DockWinterView: NSView {
         }
     }
 
-    static func snailOffset(at time: CGFloat) -> CGFloat { 43+8*sin(time*0.42) }
+    static func snailOffset(at time: CGFloat) -> CGFloat { 56+22*sin(time*0.225) }
+    static func snailPositionX(pineapple: CGFloat, shop: CGFloat, scale: CGFloat, time: CGFloat) -> CGFloat {
+        pineapple+snailOffset(at:time)*min(scale,max(0.1,(shop-pineapple)/106))
+    }
     private func paintGary(base: CGFloat,scale: CGFloat) {
         let c=Self.hotDogColor
         let t=weatherTime
-        let x=sceneBuildingCenters[2]+Self.snailOffset(at:t)*scale
-        let sign:CGFloat=cos(t*0.42)>=0 ? 1 : -1
-        let stretch=0.93+0.07*sin(t*3.2)
-        pose(x,base+6,sign*scale*stretch,scale) {
+        let x=Self.snailPositionX(pineapple:sceneBuildingCenters[2],shop:sceneBuildingCenters[3],scale:scale,time:t)
+        let motion=cos(t*0.225)
+        let sign:CGFloat=motion>=0 ? 1 : -1
+        let turn=0.27+0.73*min(1,abs(motion)*5)
+        let stretch=0.95+0.05*sin(t*2.1)*min(1,abs(motion)*4)
+        let y=base+1.2+min(7,model.surface(at:x/max(1,bounds.width))*0.67)
+        pose(x,y,sign*scale*stretch*turn,scale) {
             oval(-12,-1,29,4,ink.withAlphaComponent(0.24))
             oval(-13,1,27,8.6,ink);oval(-11.8,1.8,25.6,7.1,c(0x86cdce))
             line([CGPoint(x:0,y:4.5),CGPoint(x:9,y:5.4),CGPoint(x:12,y:9.8)],c(0xa3e8dc),3.2)

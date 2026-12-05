@@ -53,6 +53,12 @@ struct DockPatrick {
         }
     }
 
+    static func hoverFeet(base: CGFloat, scale: CGFloat, time: CGFloat) -> CGFloat {
+        // The rock antenna reaches 39 points. Even at the lowest point he
+        // floats above it, in the same lane as the other glowing displays.
+        base + scale*(59+2.25*sin(time*1.55))
+    }
+
     struct Pose {
         let x: CGFloat, y: CGFloat
         let gait: CGFloat

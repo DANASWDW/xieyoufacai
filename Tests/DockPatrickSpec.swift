@@ -3,6 +3,11 @@ import CoreGraphics
 @main enum DockPatrickSpec {
     static func main() {
         let memory:CGFloat=360
+        let base:CGFloat=43, scale:CGFloat=0.9
+        let rockTop=base+scale*39
+        let heights=(0...100).map { DockPatrick.hoverFeet(base:base,scale:scale,time:CGFloat($0)*0.07) }
+        precondition((heights.min() ?? 0)>rockTop+15)
+        precondition((heights.max() ?? 0)-(heights.min() ?? 0)>3)
         var trip=DockPatrick()
         for _ in 0..<21 { trip.step(0.5,distance:memory,roadClear:false) }
         precondition(trip.wantsRoad && !trip.onRoad)
