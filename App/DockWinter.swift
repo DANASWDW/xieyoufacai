@@ -172,10 +172,56 @@ enum DockWinterLayout {
     }
 }
 
+// A lap retains its powder budget and spin through the window-to-Dock handoff.
+struct PlowSnowball {
+    private(set) var radius:CGFloat=0
+    private(set) var snow:CGFloat=0
+    private(set) var spin:CGFloat=0
+
+    mutating func roll(swept:CGFloat,distance:CGFloat,dt:CGFloat) {
+        snow+=max(0,swept)
+        let target:CGFloat = snow>0.05 ? min(18.5,2.1+2.42*pow(snow,1.0/3.0)) : 0
+        radius += (target-radius)*(1-exp(-7*max(0,dt)))
+        if radius>=0.7 {
+            spin=(spin-max(0,distance)/max(1.7,radius)).truncatingRemainder(dividingBy:2 * .pi)
+        }
+    }
+
+    static let image:CGImage? = {
+        let size=84
+        guard let g=CGContext(data:nil,width:size,height:size,bitsPerComponent:8,bytesPerRow:size*4,
+                              space:CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else {return nil}
+        let disk=CGRect(x:2,y:2,width:80,height:80)
+        g.saveGState()
+        g.addEllipse(in:disk);g.clip()
+        let colors=[CGColor(red:1,green:1,blue:1,alpha:1),
+                    CGColor(red:0.86,green:0.95,blue:1,alpha:1),
+                    CGColor(red:0.54,green:0.75,blue:0.90,alpha:1)] as CFArray
+        if let gradient=CGGradient(colorsSpace:CGColorSpaceCreateDeviceRGB(),colors:colors,locations:[0,0.60,1]) {
+            g.drawRadialGradient(gradient,startCenter:CGPoint(x:32,y:54),startRadius:2,
+                                 endCenter:CGPoint(x:42,y:42),endRadius:43,options:.drawsAfterEndLocation)
+        }
+        for i in 0..<25 {
+            let angle=CGFloat(i)*2.39996
+            let dist=34*sqrt(CGFloat(i)/25)
+            let r=CGFloat(2+i%4)
+            g.setFillColor(i%3==0 ? CGColor(red:0.52,green:0.73,blue:0.90,alpha:0.52)
+                                 : CGColor(red:1,green:1,blue:1,alpha:0.76))
+            g.fillEllipse(in:CGRect(x:42+cos(angle)*dist-r/2,y:42+sin(angle)*dist-r/2,width:r*1.4,height:r))
+        }
+        g.restoreGState()
+        g.setStrokeColor(CGColor(red:0.84,green:0.95,blue:1,alpha:0.95))
+        g.setLineWidth(2);g.strokeEllipse(in:disk)
+        return g.makeImage()
+    }()
+}
+
 struct DockPlowLaunch {
     let window: UInt32
     let point: CGPoint
     let direction: CGFloat
+    var ball=PlowSnowball()
 
     static func canLand(from point:CGPoint,on frame:CGRect)->Bool {
         point.x >= frame.minX+1 && point.x <= frame.maxX-1 &&
@@ -218,24 +264,22 @@ struct DockWinterModel {
     static let truckHeight: CGFloat = 24
     static let threshold = truckHeight * 0.56
     static let meanThreshold:CGFloat=7.8
-    enum Pass: Equatable { case gathering, plowing, forming }
+    enum Pass: Equatable { case gathering, plowing, settling }
     private(set) var banks=Array(repeating:CGFloat(0),count:58)
     private(set) var pass: Pass = .gathering
     private(set) var truck: CGFloat = 0
-    private(set) var cargo: CGFloat = 0
-    private(set) var formed: [Bool] = [false,false]
+    private(set) var ball = PlowSnowball()
     private(set) var leftToRight=true
     private(set) var stage: CGFloat=0
     private(set) var clock: CGFloat=0
     private var routeWidth:CGFloat=520
-    private(set) var thrown: CGFloat=0
     private enum SleighRun { case loop, lead }
     private var sleighRun: SleighRun?
     private(set) var sleighElapsed: CGFloat=0
     static let startDelay: CGFloat=5.0
     static let clearance: CGFloat=154
     // At 86% scale the sleigh's tail reaches 70 pt behind its center.
-    // Include the plow blade/sprayed snow (~58 pt) and a safety cushion.
+    // Include the plow blade and rolling snow (~59 pt) and a safety cushion.
     static let requiredGap: CGFloat=146
     var maxSnow: CGFloat { banks.max() ?? 0 }
     var meanSnow: CGFloat { banks.reduce(0,+)/CGFloat(banks.count) }
@@ -259,12 +303,18 @@ struct DockWinterModel {
         guard (0...1).contains(fraction) else { return 0 }
         return banks[min(banks.count-1,Int(fraction*CGFloat(banks.count)))]
     }
-    mutating func relaySweep(from:CGFloat,to:CGFloat) {
-        guard pass == .gathering else {return}
+    @discardableResult
+    mutating func relaySweep(from:CGFloat,to:CGFloat) -> CGFloat {
+        guard pass == .gathering else {return 0}
         let end=banks.count-1
         func bin(_ u:CGFloat)->Int {min(end,max(0,Int(u*CGFloat(end))))}
         let a=bin(from),b=bin(to)
-        for i in min(a,b)...max(a,b) { banks[i]=min(banks[i],0.18) }
+        var removed:CGFloat=0
+        for i in min(a,b)...max(a,b) {
+            removed+=max(0,banks[i]-0.18)
+            banks[i]=min(banks[i],0.18)
+        }
+        return removed
     }
 
     mutating func deposit(fraction:CGFloat,amount:CGFloat) {
@@ -310,8 +360,7 @@ struct DockWinterModel {
             } else if sleighRun == .lead, sleighElapsed>=Self.startDelay {
                 if snowReady && (convoyGap.map { $0>=Self.requiredGap } ?? true) {
                     stage=0
-                    cargo=0
-                    thrown=0
+                    ball=PlowSnowball()
                     pass = .plowing
                 } else if !snowReady && sleighProgress==nil {
                     // Hand-shoveling may remove enough snow while the sleigh is out.
@@ -326,18 +375,19 @@ struct DockWinterModel {
             truck=leftToRight ? p : 1-p
             let a=max(0,min(banks.count-1,Int(min(last,truck)*CGFloat(banks.count-1))))
             let b=max(0,min(banks.count-1,Int(ceil(max(last,truck)*CGFloat(banks.count-1)))))
+            var removed:CGFloat=0
             for i in a...b {
-                cargo+=max(0,banks[i]-0.18)
-                banks[i]=0.18
+                removed+=max(0,banks[i]-0.18)
+                banks[i]=min(banks[i],0.18)
             }
+            ball.roll(swept:removed*0.55,distance:abs(last-truck)*routeWidth,dt:dt)
             if p>=1 {
-                thrown=cargo
+                ball=PlowSnowball()
                 stage=0
-                pass = .forming
+                pass = .settling
             }
-        case .forming:
-            if stage>1.65 {
-                formed[leftToRight ? 1:0]=true
+        case .settling:
+            if stage>0.22 {
                 leftToRight.toggle()
                 sleighRun=nil
                 stage=0
@@ -371,12 +421,13 @@ final class DockWinterView: NSView {
     static func shopScale(_ usual: CGFloat) -> CGFloat { usual*1.28 }
     private var relayQueue: [DockPlowLaunch] = []
     private var relay: DockPlowRelay?
-    private var relayPaint: (x:CGFloat,direction:CGFloat)?
+    private var relayPaint: (x:CGFloat,direction:CGFloat,ball:PlowSnowball)?
     private var lastRelayX: CGFloat?
     private var relayFrame = CGRect.null
     var relayOccupied: Bool { relay != nil }
     var waitingForRelay: Bool { !relayQueue.isEmpty }
     var relayDockX: CGFloat? { relayPaint?.x }
+    var relayDockBall: PlowSnowball? { relayPaint?.ball }
     func enqueueRelay(_ launch:DockPlowLaunch,in frame:CGRect) {
         guard DockPlowLaunch.canLand(from:launch.point,on:frame),
               relay?.launch.window != launch.window,
@@ -401,11 +452,11 @@ final class DockWinterView: NSView {
         var result=relayQueue
         if let relay {
             let sample=relay.sample(at:now)
-            if !sample.onDock {result.append(.init(window:relay.launch.window,point:sample.point,direction:relay.launch.direction))}
+            if !sample.onDock {result.append(.init(window:relay.launch.window,point:sample.point,direction:relay.launch.direction,ball:relay.launch.ball))}
         }
         return result
     }
-    private func advanceRelay(at time:Double, clear:Bool) {
+    private func advanceRelay(at time:Double,dt:CGFloat,clear:Bool) {
         if relay==nil && clear && !relayQueue.isEmpty {
             relay=DockPlowRelay(launch:relayQueue.removeFirst(),frame:relayFrame,began:time)
         }
@@ -417,11 +468,13 @@ final class DockWinterView: NSView {
         guard width>0 else {cancelRelay();return}
         let direction=relay.launch.direction
         let old=lastRelayX ?? (relay.launch.point.x-relayFrame.minX)
-        model.relaySweep(from:old/width,to:x/width)
+        let removed=model.relaySweep(from:old/width,to:x/width)
+        var ball=relayPaint?.ball ?? relay.launch.ball
+        ball.roll(swept:removed*0.55,distance:abs(x-old),dt:lastRelayX==nil ? 0:dt)
         // The blade sweeps only the distance actually travelled, never the rail behind its landing point.
         leafLitter.scoop(from:old/width,to:x/width,reach:0.45/width)
         lastRelayX=x
-        relayPaint=(x,direction)
+        relayPaint=(x,direction,ball)
         if sample.done {self.relay=nil;relayPaint=nil;lastRelayX=nil;leafLitter.finishPass()}
     }
 
@@ -489,7 +542,7 @@ final class DockWinterView: NSView {
             let centers=sceneBuildingCenters
             patrick.step(dt,distance:centers[3]-patrickSidewalk(centers[0],width:bounds.width),roadClear:safe && !reserved)
         }
-        advanceRelay(at:time,clear:safe && !patrick.onRoad)
+        advanceRelay(at:time,dt:dt,clear:safe && !patrick.onRoad)
         model.step(dt,snowfall:CGFloat(density)/150,naturalDrift:0.35,pathWidth:bounds.width-Self.trafficInset*2,
                    reserveRoad:reserved || relayOccupied || people || shoppers || patrick.onRoad || (patrick.wantsRoad && !model.roadOccupied))
         if bounds.width>2*Self.trafficInset, model.truckInLane || previousPass == .plowing {
@@ -500,7 +553,7 @@ final class DockWinterView: NSView {
             leafLitter.scoop(from:(origin+old*route)/bounds.width,to:(origin+model.truck*route)/bounds.width,
                              reach:15/bounds.width)
         }
-        if previousPass == .plowing && model.pass == .forming { leafLitter.finishPass() }
+        if previousPass == .plowing && model.pass == .settling { leafLitter.finishPass() }
         let span=bounds.width-powderInset*2
         if span>180 {
             let n=max(16,min(65,Int(CGFloat(density)*0.26)))
@@ -2629,6 +2682,15 @@ final class DockWinterView: NSView {
         }
     }
 
+    private func drawPlowBall(_ ball:PlowSnowball, blade:CGFloat) {
+        guard ball.radius>=0.7,let image=PlowSnowball.image else { return }
+        let r=ball.radius
+        let g=NSGraphicsContext.current!.cgContext
+        pose(blade+r,r*0.92,angle:ball.spin*180 / .pi) {
+            g.draw(image,in:CGRect(x:-r,y:-r,width:2*r,height:2*r))
+        }
+    }
+
     private func plow() {
         oval(-32,-1,57,6,ink.withAlphaComponent(0.24))
         box(-29,2,35,9,4,ink)
@@ -2850,15 +2912,15 @@ final class DockWinterView: NSView {
             }
         }
         // Static decorations stay in the same scenery plane as the trees.
-        // The plow still makes its own two snowmen, away from these placements.
+        // Keep the two original edge snowmen as decorations, away from these placements.
         for (i,decor) in cachedSnowmen.enumerated() {
             let lean=DockWeather.snowmanAngle(at:weatherTime,x:decor.x/w,index:i)
             pose(decor.x,base+decor.setback,angle:lean) { snowman(decor.scale,trim:i%2==1) }
         }
-        for i in 0...1 where model.formed[i] {
+        for i in 0...1 {
             let x=i==0 ? 15 : w-15
             let lean=DockWeather.snowmanAngle(at:weatherTime,x:x/w,index:8+i)
-            pose(x,base-SnowProfile.lowerAtCorner(x,width:w,radius:DockWinterLayout.corner),angle:lean) { snowman(0.82) }
+            pose(x,base-SnowProfile.lowerAtCorner(x,width:w,radius:DockWinterLayout.corner),angle:lean) { snowman(0.70) }
         }
 
         for trip in neighbors.trips.sorted(by:{ $0.lane<$1.lane }) {
@@ -2899,10 +2961,10 @@ final class DockWinterView: NSView {
         if model.truckInLane {
             let direction:CGFloat=model.leftToRight ? 1 : -1
             let x=left+model.truck*span
-            let load=min(1,model.cargo/115)
+            let load=min(1,model.ball.radius/18.5)
             pose(x,base+1,direction,1) {
                 plow()
-                oval(17,0,8+13*load,4+9*load,snow)
+                drawPlowBall(model.ball,blade:22)
                 for (i,leaf) in leafLitter.cargo.suffix(5).enumerated() {
                     let j=CGFloat(i)
                     let bounce=abs(sin(t*10.5+j*2.1))*2.5
@@ -2916,28 +2978,13 @@ final class DockWinterView: NSView {
                     oval(dx,y,2+CGFloat(i%3)*0.7,2,snow.withAlphaComponent(0.85*(1-f*0.7)))
                 }
             }
-        } else if model.pass == .forming {
-            let progress=min(1,model.stage/1.65)
-            let x=model.leftToRight ? w-15 : 15
-            for i in 0..<22 {
-                let angle=CGFloat(i)*2.39+t*5.3
-                let spread=(1-progress)*(11+CGFloat(i%6)*5)
-                let y=base+10+progress*12+sin(angle)*spread*0.5
-                let r=CGFloat(i%3)+1
-                oval(x+cos(angle)*spread,y,r,r,snow.withAlphaComponent(0.82*(1-progress)))
-            }
-            if progress>0.48 {
-                let lean=DockWeather.snowmanAngle(at:weatherTime,x:x/w,index:model.leftToRight ? 9 : 8)
-                pose(x,base-SnowProfile.lowerAtCorner(x,width:w,radius:DockWinterLayout.corner),angle:lean) {
-                    snowman(max(0.1,0.82*(progress-0.48)/0.52))
-                }
-            }
         }
 
         if let relayPaint,let truck=FrostScene.truckImage {
             let y=DockWinterLayout.seamHeight(at:relayPaint.x,width:w)+1.6
             pose(relayPaint.x,y,relayPaint.direction,1) {
                 g.draw(truck,in:CGRect(x:-16.5,y:-1,width:33,height:20))
+                drawPlowBall(relayPaint.ball,blade:13)
                 for i in 0..<6 {
                     let f=(t*3.3+CGFloat(i)/6).truncatingRemainder(dividingBy:1)
                     oval(15+15*f,1+sin(f * .pi)*8,3-f,2,snow.withAlphaComponent(0.9-f*0.65))

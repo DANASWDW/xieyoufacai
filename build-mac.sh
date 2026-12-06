@@ -33,8 +33,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>org.annan.winterdesk</string>
 <key>CFBundleExecutable</key><string>xieyoufacai</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.10.8</string>
-<key>CFBundleVersion</key><string>57</string>
+<key>CFBundleShortVersionString</key><string>0.10.9</string>
+<key>CFBundleVersion</key><string>58</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>CFBundleIconFile</key><string>KrabsCash.icns</string>
 <key>NSHighResolutionCapable</key><true/>

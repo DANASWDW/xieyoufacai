@@ -208,6 +208,8 @@ final class FrostScene {
         let direction: CGFloat
         let sprite: CALayer
         var lastX: CGFloat?
+        var paintedAt: Double?
+        var ball=PlowSnowball()
     }
     private var laps: [UInt32:Lap] = [:]
     private var launched: Set<UInt32> = []
@@ -216,6 +218,10 @@ final class FrostScene {
     var relayDockFrame: CGRect?
     var onPlowFinished: ((DockPlowLaunch) -> Void)?
     var plowingWindowIDs: Set<UInt32> { Set(laps.keys) }
+    func visiblePlowRadius(on id:UInt32) -> CGFloat? {
+        guard let layer=laps[id]?.sprite.sublayers?.first,!layer.isHidden else { return nil }
+        return layer.bounds.width/2
+    }
     static let truckImage = makeTruck()
     static func truckSprite() -> CALayer {
         let truck=CALayer()
@@ -224,8 +230,22 @@ final class FrostScene {
         truck.contentsScale=2
         truck.anchorPoint=CGPoint(x:0.5,y:0.05)
         truck.zPosition=7
+        let ball=CALayer()
+        ball.contents=PlowSnowball.image
+        ball.contentsScale=2
+        ball.isHidden=true
+        truck.addSublayer(ball)
         return truck
     }
+    private static func paintBall(_ ball:PlowSnowball,on truck:CALayer) {
+        guard let layer=truck.sublayers?.first else { return }
+        let r=ball.radius
+        layer.isHidden=r<0.7
+        layer.bounds=CGRect(x:0,y:0,width:2*r,height:2*r)
+        layer.position=CGPoint(x:truck.bounds.midX+13+r,y:1+r*0.92)
+        layer.setAffineTransform(CGAffineTransform(rotationAngle:ball.spin))
+    }
+
     func showRelay(_ samples: [DockPlowLaunch], in frame: CGRect, coveredBy windows:[WindowLedges.Window]) {
         guard !samples.isEmpty || !relaySprites.isEmpty else { return }
         CATransaction.begin();CATransaction.setDisableActions(true)
@@ -238,6 +258,7 @@ final class FrostScene {
             if sprite.superlayer == nil { root.addSublayer(sprite);relaySprites[sample.window]=sprite }
             sprite.position=CGPoint(x:sample.point.x-frame.minX,y:sample.point.y-frame.minY)
             sprite.setAffineTransform(CGAffineTransform(scaleX:sample.direction,y:1))
+            Self.paintBall(sample.ball,on:sprite)
             surviving.insert(sample.window)
         }
         for id in Array(relaySprites.keys) where !surviving.contains(id) {
@@ -509,7 +530,10 @@ final class FrostScene {
             for i in min(a,b)...max(a,b) {
                 swept+=max(0,bank.depths[i]-0.6);bank.depths[i]=min(0.6,bank.depths[i])
             }
-            pass.lastX=x; laps[id]=pass; banks[id]=bank
+            let elapsed=CGFloat(max(0,min(0.2,now-(pass.paintedAt ?? pass.started))))
+            pass.ball.roll(swept:swept*0.64,distance:abs(x-(pass.lastX ?? start)),dt:elapsed)
+            Self.paintBall(pass.ball,on:pass.sprite)
+            pass.lastX=x;pass.paintedAt=now;laps[id]=pass;banks[id]=bank
             if swept>0.9 && now-(plowPuffTime[id] ?? -10)>0.08 {
                 plowPuffTime[id]=now
                 emitSnow(x:x+12*pass.direction,y:r.minY+2,toward:pass.direction,count:4)
@@ -518,7 +542,7 @@ final class FrostScene {
                 let point=CGPoint(x:x+frame.minX,y:y+frame.minY)
                 if !ledge.fillsScreen,let dock=relayDockFrame,
                    DockPlowLaunch.canLand(from:point,on:dock) {
-                    onPlowFinished?(DockPlowLaunch(window:id,point:point,direction:pass.direction))
+                    onPlowFinished?(DockPlowLaunch(window:id,point:point,direction:pass.direction,ball:pass.ball))
                 }
                 laps.removeValue(forKey:id)?.sprite.removeFromSuperlayer()
                 lastLap[id]=now

@@ -586,7 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two red-hat snowmen, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, three to six per-window snowmen and real-window group tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two static edge snowmen and progressively rolling plow snowballs, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, three to six per-window snowmen and real-window group tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -628,8 +628,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .init(id:787,rect:CGRect(x:760,y:130,width:135,height:120))]
         modelScene.update(at:0,frame:syntheticFrame,force:true,desktopWindows:yard)
         guard modelScene.plowingWindowIDs==Set(yard.map(\.id)) else {finish("new window trucks were not started independently")}
+        for n in 1...20 {modelScene.update(at:Double(n)/30,frame:syntheticFrame,force:true,desktopWindows:yard)}
+        guard let windowSmall=modelScene.visiblePlowRadius(on:785),windowSmall>1 else {finish("no visible coalescing window snowball")}
+        for n in 21...50 {modelScene.update(at:Double(n)/30,frame:syntheticFrame,force:true,desktopWindows:yard)}
+        guard let larger=modelScene.visiblePlowRadius(on:785),larger>windowSmall+0.8 else {finish("window snowball did not grow along the traveled ledge")}
         modelScene.update(at:4,frame:syntheticFrame,force:true,desktopWindows:yard)
-        guard launches.count==3,
+        guard launches.count==3,modelScene.plowingWindowIDs.isEmpty,
+              launches.allSatisfy({$0.ball.snow>0 && $0.ball.radius>1}),
               launches.contains(where:{$0.window==785 && abs($0.point.x-238)<0.01}),
               launches.contains(where:{$0.window==786 && abs($0.point.x-508)<0.01}),
               launches.contains(where:{$0.window==787 && abs($0.point.x-762)<0.01 && $0.direction == -1})
@@ -662,17 +667,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         testLane.enqueueRelay(second,in:lane)
         testLane.advance(at:0,density:150)
         guard testLane.relayOccupied,testLane.waitingForRelay,!testLane.model.roadOccupied,
-              testLane.airborneRelay(at:0.1).count==2
+              testLane.airborneRelay(at:0.1).count==2,
+              testLane.airborneRelay(at:0.1).first(where:{$0.window==first.window})?.ball.radius==first.ball.radius
         else {finish("multiple arrivals did not reserve the street and wait their turn")}
         let roll=DockPlowRelay(launch:first,frame:lane,began:0)
-        testLane.advance(at:roll.fall+0.01,density:150)
-        guard let x=testLane.relayDockX,abs(x-(first.point.x-lane.minX))<1
+        testLane.advance(at:roll.fall,density:150)
+        guard let x=testLane.relayDockX,abs(x-(first.point.x-lane.minX))<1,
+              testLane.relayDockBall?.radius==first.ball.radius,
+              testLane.relayDockBall?.spin==first.ball.spin
         else {finish("real Dock renderer did not start plowing at the landing point")}
+        for n in 1...45 {testLane.advance(at:roll.fall+0.01+Double(n)/30,density:150)}
+        guard let rolling=testLane.relayDockBall,rolling.radius>=first.ball.radius,rolling.spin != first.ball.spin
+        else {finish("the same handoff snowball did not continue rolling")}
+        testLane.advance(at:roll.fall+20,density:150)
+        guard testLane.relayDockBall==nil,testLane.relayDockX==nil else {finish("relay snowball survived its endpoint")}
         var snowRoute=DockWinterModel()
         for i in 0...30 {snowRoute.deposit(fraction:CGFloat(i)/30,amount:3)}
         let leftBefore=snowRoute.surface(at:0.2)
-        snowRoute.relaySweep(from:0.45,to:0.7)
-        guard snowRoute.surface(at:0.2)==leftBefore, snowRoute.surface(at:0.54)<0.21
+        let pickedUp=snowRoute.relaySweep(from:0.45,to:0.7)
+        guard pickedUp>0,snowRoute.surface(at:0.2)==leftBefore, snowRoute.surface(at:0.54)<0.21
         else {finish("handoff plow cleared behind the landing position")}
         print("Window/Dock handoff checks passed: simultaneous openings, three distinct landings, both directions, no fullscreen drop, one vehicle in lane.")
         let syntheticScene=FrostScene(parent:CALayer())
@@ -944,7 +957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard gap>=DockWinterModel.requiredGap-0.01,convoy.sleighLeads
                     else { finish("snow convoy failed clearance") }
                 }
-                if convoy.pass == .forming { break }
+                if convoy.pass == .settling { break }
             }
             guard let delay, delay>=5.0,delay<=5.025,
                   width<600 || overlap else { finish("plow did not depart five seconds after the sleigh") }
@@ -990,7 +1003,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let probe=CGPoint(x:seam.midX,y:seam.minY+v)
             guard slim.contains(probe)==standard.contains(probe) else { finish("Dock snow center was thinned") }
         }
-        var triggered=false, formationSeen=false, outbound=false, inbound=false
+        var triggered=false, outbound=false, inbound=false
+        var largest: CGFloat=0
+        var completions=0
+        var grew=false
         var plowDirections=Set<Bool>()
         for _ in 0..<6400 {
             let previous=model.pass
@@ -1004,10 +1020,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 triggered=true
                 plowDirections.insert(model.leftToRight)
             }
-            if model.pass == .forming && model.thrown>0 { formationSeen=true }
-            if model.formed.allSatisfy({$0}) { break }
+            if model.truckInLane {
+                grew = grew || (largest>4 && model.ball.radius>largest+0.01)
+                largest=max(largest,model.ball.radius)
+            }
+            if previous == .plowing && model.pass == .settling {
+                guard model.ball.radius==0 && model.ball.snow==0 && !model.truckInLane
+                else {finish("normal truck and snowball did not vanish together")}
+                completions+=1
+                if completions==2 {break}
+            }
         }
-        guard triggered, formationSeen, outbound, inbound, plowDirections.count==2, model.formed.allSatisfy({$0}) else { finish("snow was not pushed and formed on both sides") }
+        guard triggered,grew,largest>=12,outbound,inbound,plowDirections.count==2,completions==2
+        else {finish("snowballs did not grow and vanish in both directions")}
+        var emptyBall=PlowSnowball()
+        emptyBall.roll(swept:0,distance:30,dt:1)
+        guard emptyBall.radius==0,PlowSnowball.image != nil else {finish("empty route fabricated snow or sprite unavailable")}
+        print("Rolling snowball checks passed: visible window growth, both Dock directions, continuous radius and spin at handoff, terminal disappearance.")
         dockView.advance(at:0,density:150)
         guard let rep=dockView.bitmapImageRepForCachingDisplay(in:dockView.bounds) else { finish("Dock winter rendering missing") }
         dockView.cacheDisplay(in:dockView.bounds,to:rep)
