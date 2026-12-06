@@ -172,6 +172,48 @@ enum DockWinterLayout {
     }
 }
 
+struct DockPlowLaunch {
+    let window: UInt32
+    let point: CGPoint
+    let direction: CGFloat
+
+    static func canLand(from point:CGPoint,on frame:CGRect)->Bool {
+        point.x >= frame.minX+1 && point.x <= frame.maxX-1 &&
+            point.y > landingY(x:point.x,on:frame)+4 && frame.width>200
+    }
+    static func landingY(x:CGFloat,on frame:CGRect)->CGFloat {
+        frame.minY+DockWinterLayout.seamHeight(at:x-frame.minX,width:frame.width)+1.6
+    }
+}
+
+struct DockPlowRelay {
+    let launch: DockPlowLaunch
+    let frame: CGRect
+    let began: Double
+    let fall: Double
+    let endX: CGFloat
+
+    init(launch:DockPlowLaunch,frame:CGRect,began:Double) {
+        self.launch=launch;self.frame=frame;self.began=began
+        let height=launch.point.y-DockPlowLaunch.landingY(x:launch.point.x,on:frame)
+        fall=min(1.80,max(0.26,sqrt(Double(max(0,height))/350)))
+        endX=launch.direction>0 ? frame.maxX-1 : frame.minX+1
+    }
+
+    func sample(at now:Double)->(point:CGPoint,onDock:Bool,done:Bool) {
+        let elapsed=max(0,now-began)
+        let from=launch.point
+        let y=DockPlowLaunch.landingY(x:from.x,on:frame)
+        if elapsed < fall {
+            let u=CGFloat(elapsed/fall)
+            return (CGPoint(x:from.x,y:from.y+(y-from.y)*u*u),false,false)
+        }
+        let distance=min(abs(endX-from.x),WinterMotion.vehicleSpeed*CGFloat(elapsed-fall))
+        let x=from.x+launch.direction*distance
+        return (CGPoint(x:x,y:DockPlowLaunch.landingY(x:x,on:frame)),true,distance>=abs(endX-from.x))
+    }
+}
+
 struct DockWinterModel {
     static let truckHeight: CGFloat = 24
     static let threshold = truckHeight * 0.56
@@ -217,6 +259,14 @@ struct DockWinterModel {
         guard (0...1).contains(fraction) else { return 0 }
         return banks[min(banks.count-1,Int(fraction*CGFloat(banks.count)))]
     }
+    mutating func relaySweep(from:CGFloat,to:CGFloat) {
+        guard pass == .gathering else {return}
+        let end=banks.count-1
+        func bin(_ u:CGFloat)->Int {min(end,max(0,Int(u*CGFloat(end))))}
+        let a=bin(from),b=bin(to)
+        for i in min(a,b)...max(a,b) { banks[i]=min(banks[i],0.18) }
+    }
+
     mutating func deposit(fraction:CGFloat,amount:CGFloat) {
         guard pass == .gathering,(0...1).contains(fraction) else { return }
         let idx=min(banks.count-1,Int(fraction*CGFloat(banks.count)))
@@ -319,6 +369,62 @@ final class DockWinterView: NSView {
         .init(width:bounds.width,shop:sceneBuildingCenters[3],mailbox:Self.mailboxCenter(width:bounds.width))
     }
     static func shopScale(_ usual: CGFloat) -> CGFloat { usual*1.28 }
+    private var relayQueue: [DockPlowLaunch] = []
+    private var relay: DockPlowRelay?
+    private var relayPaint: (x:CGFloat,direction:CGFloat)?
+    private var lastRelayX: CGFloat?
+    private var relayFrame = CGRect.null
+    var relayOccupied: Bool { relay != nil }
+    var waitingForRelay: Bool { !relayQueue.isEmpty }
+    var relayDockX: CGFloat? { relayPaint?.x }
+    func enqueueRelay(_ launch:DockPlowLaunch,in frame:CGRect) {
+        guard DockPlowLaunch.canLand(from:launch.point,on:frame),
+              relay?.launch.window != launch.window,
+              !relayQueue.contains(where:{$0.window==launch.window}) else {return}
+        setRelayFrame(frame)
+        relayQueue.append(launch)
+    }
+    func setRelayFrame(_ frame:CGRect) {
+        if frame != relayFrame {
+            relayQueue.removeAll();relay=nil;relayPaint=nil;lastRelayX=nil
+            relayFrame=frame
+        }
+    }
+    func cancelRelay() {
+        relayQueue.removeAll();relay=nil;relayPaint=nil;lastRelayX=nil
+    }
+    func retainRelayWindows(_ active:Set<UInt32>) {
+        // If a window is closed before clearance, its queued vehicle goes away.
+        relayQueue.removeAll { !active.contains($0.window) }
+    }
+    func airborneRelay(at now:Double)->[DockPlowLaunch] {
+        var result=relayQueue
+        if let relay {
+            let sample=relay.sample(at:now)
+            if !sample.onDock {result.append(.init(window:relay.launch.window,point:sample.point,direction:relay.launch.direction))}
+        }
+        return result
+    }
+    private func advanceRelay(at time:Double, clear:Bool) {
+        if relay==nil && clear && !relayQueue.isEmpty {
+            relay=DockPlowRelay(launch:relayQueue.removeFirst(),frame:relayFrame,began:time)
+        }
+        guard let relay else {return}
+        let sample=relay.sample(at:time)
+        guard sample.onDock else {return}
+        let x=sample.point.x-relayFrame.minX
+        let width=bounds.width
+        guard width>0 else {cancelRelay();return}
+        let direction=relay.launch.direction
+        let old=lastRelayX ?? (relay.launch.point.x-relayFrame.minX)
+        model.relaySweep(from:old/width,to:x/width)
+        // The blade sweeps only the distance actually travelled, never the rail behind its landing point.
+        leafLitter.scoop(from:old/width,to:x/width,reach:0.45/width)
+        lastRelayX=x
+        relayPaint=(x,direction)
+        if sample.done {self.relay=nil;relayPaint=nil;lastRelayX=nil;leafLitter.finishPass()}
+    }
+
     private var last: Double?
     private var nextDockPaint: Double?
     private var weatherStart: Double?
@@ -371,18 +477,21 @@ final class DockWinterView: NSView {
         leafLitter.add(DockWeather.landings(after:max(lastWeather,weatherTime-2),through:weatherTime))
         let previousPass=model.pass, previousTruck=model.truck
         let sceneActors: Set<DockResident> = [.star,.gary]
-        let clearing=patrick.wantsRoad || patrick.onRoad
-        let shoppers=commerce.step(dt,layout:commerceLayout,date:date,elapsed:weatherTime,vehicle:model.roadOccupied,
+        let reserved=relayOccupied || waitingForRelay
+        let traffic=model.roadOccupied || relayOccupied
+        let clearing=patrick.wantsRoad || patrick.onRoad || reserved
+        let shoppers=commerce.step(dt,layout:commerceLayout,date:date,elapsed:weatherTime,vehicle:traffic,
                                    avoid:neighbors.actors.union([.star]),pauseAdmissions:clearing)
         let people=neighbors.step(dt,centers:sceneBuildingCenters,width:bounds.width,
-                                  vehicle:model.roadOccupied,avoid:commerce.actors.union(sceneActors),pauseAdmissions:clearing)
-        let safe = !model.roadOccupied && commerce.actors.isEmpty && neighbors.actors.isEmpty
+                                  vehicle:traffic,avoid:commerce.actors.union(sceneActors),pauseAdmissions:clearing)
+        let safe = !traffic && commerce.actors.isEmpty && neighbors.actors.isEmpty
         if bounds.width>=240 {
             let centers=sceneBuildingCenters
-            patrick.step(dt,distance:centers[3]-patrickSidewalk(centers[0],width:bounds.width),roadClear:safe)
+            patrick.step(dt,distance:centers[3]-patrickSidewalk(centers[0],width:bounds.width),roadClear:safe && !reserved)
         }
+        advanceRelay(at:time,clear:safe && !patrick.onRoad)
         model.step(dt,snowfall:CGFloat(density)/150,naturalDrift:0.35,pathWidth:bounds.width-Self.trafficInset*2,
-                   reserveRoad:people || shoppers || patrick.onRoad || (patrick.wantsRoad && !model.roadOccupied))
+                   reserveRoad:reserved || relayOccupied || people || shoppers || patrick.onRoad || (patrick.wantsRoad && !model.roadOccupied))
         if bounds.width>2*Self.trafficInset, model.truckInLane || previousPass == .plowing {
             let direction: CGFloat=model.leftToRight ? 1 : -1
             let route=bounds.width-2*Self.trafficInset
@@ -2825,6 +2934,16 @@ final class DockWinterView: NSView {
             }
         }
 
+        if let relayPaint,let truck=FrostScene.truckImage {
+            let y=DockWinterLayout.seamHeight(at:relayPaint.x,width:w)+1.6
+            pose(relayPaint.x,y,relayPaint.direction,1) {
+                g.draw(truck,in:CGRect(x:-16.5,y:-1,width:33,height:20))
+                for i in 0..<6 {
+                    let f=(t*3.3+CGFloat(i)/6).truncatingRemainder(dividingBy:1)
+                    oval(15+15*f,1+sin(f * .pi)*8,3-f,2,snow.withAlphaComponent(0.9-f*0.65))
+                }
+            }
+        }
         g.saveGState()
         for (i,f) in falling.enumerated() where !omitAirborneGrainsInFixture {
             let drift=DockWeather.snowDrift(at:weatherTime,x:f.x/w,radius:f.radius)

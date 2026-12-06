@@ -11,6 +11,7 @@ struct IceLedge: Equatable {
     let visibleSnow: [CGRect]
     let figureBlockers: [CGRect]
     let hostsFigures: Bool
+    let fillsScreen: Bool
 
     var mainSpan: ClosedRange<CGFloat>? { visibleTop.max { $0.upperBound-$0.lowerBound < $1.upperBound-$1.lowerBound } }
     var hasClearRoad: Bool { visibleTop.count==1 && mainSpan == rect.minX...rect.maxX }
@@ -173,7 +174,9 @@ enum WindowLedges {
                 let figureZone=CGRect(x:left,y:y-23,width:width,height:82)
                 let blockers=window.id == testWindow ? [] : cover.filter { $0.intersects(figureZone) }
                 let ice=IceLedge(id:window.id,rect:ledge,radius:radius,roundLeft:roundLeft,roundRight:roundRight,
-                                 visibleTop:parts,visibleSnow:visible,figureBlockers:blockers,hostsFigures:figureOwners?.contains(window.id) ?? true)
+                                 visibleTop:parts,visibleSnow:visible,figureBlockers:blockers,hostsFigures:figureOwners?.contains(window.id) ?? true,
+                                 fillsScreen:rect.minX<=14 && rect.maxX>=size.width-14 &&
+                                     rect.minY<=max(58,size.height*0.085) && rect.maxY>=size.height-18)
                 if window.id == testWindow { result.insert(ice,at:0) } else { result.append(ice) }
             }
         }
@@ -200,16 +203,54 @@ final class FrostScene {
     private var banks: [UInt32:Bank] = [:]
     private let root=CALayer()
     private static let portraits = (0..<4).map { makeMan(tint:$0) }
-    private let truck=CALayer()
-    private struct Lap { let id:UInt32; let started:Double; var lastBin:Int }
-    private var lap: Lap?
-    private var lastLap: Double = -10
+    private struct Lap {
+        let started: Double
+        let direction: CGFloat
+        let sprite: CALayer
+        var lastX: CGFloat?
+    }
+    private var laps: [UInt32:Lap] = [:]
+    private var launched: Set<UInt32> = []
+    private var lastLap: [UInt32:Double] = [:]
+    private var relaySprites: [UInt32:CALayer] = [:]
+    var relayDockFrame: CGRect?
+    var onPlowFinished: ((DockPlowLaunch) -> Void)?
+    var plowingWindowIDs: Set<UInt32> { Set(laps.keys) }
+    static let truckImage = makeTruck()
+    static func truckSprite() -> CALayer {
+        let truck=CALayer()
+        truck.bounds=CGRect(x:0,y:0,width:33,height:20)
+        truck.contents=truckImage
+        truck.contentsScale=2
+        truck.anchorPoint=CGPoint(x:0.5,y:0.05)
+        truck.zPosition=7
+        return truck
+    }
+    func showRelay(_ samples: [DockPlowLaunch], in frame: CGRect, coveredBy windows:[WindowLedges.Window]) {
+        guard !samples.isEmpty || !relaySprites.isEmpty else { return }
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        var surviving=Set<UInt32>()
+        for sample in samples where frame.contains(sample.point) {
+            // Do not paint a falling vehicle over another application's content.
+            guard !windows.contains(where:{$0.id != sample.window && $0.rect.contains(sample.point)}) else {continue}
+            let sprite=relaySprites[sample.window] ?? Self.truckSprite()
+            if sprite.superlayer == nil { root.addSublayer(sprite);relaySprites[sample.window]=sprite }
+            sprite.position=CGPoint(x:sample.point.x-frame.minX,y:sample.point.y-frame.minY)
+            sprite.setAffineTransform(CGAffineTransform(scaleX:sample.direction,y:1))
+            surviving.insert(sample.window)
+        }
+        for id in Array(relaySprites.keys) where !surviving.contains(id) {
+            relaySprites.removeValue(forKey:id)?.removeFromSuperlayer()
+        }
+    }
     private var lastScan: Double = -10
     private var lastPaint: Double = -10
     private var ledges: [IceLedge] = []
     private var focus: UInt32?
     private var puffs: [CAShapeLayer] = []
     private var lastSweep: Double = -10
+    private var plowPuffTime: [UInt32:Double] = [:]
     private let festiveTints = [CGColor(red:1,green:0.71,blue:0.30,alpha:1),
                                 CGColor(red:1,green:0.30,blue:0.44,alpha:1),
                                 CGColor(red:0.28,green:0.92,blue:0.66,alpha:1)]
@@ -236,14 +277,7 @@ final class FrostScene {
         root.frame=parent.bounds
         root.zPosition=3
         parent.addSublayer(root)
-        let truckImg=Self.makeTruck()
-        truck.bounds=CGRect(x:0,y:0,width:33,height:20)
-        truck.contents=truckImg
-        truck.contentsScale=2
-        truck.anchorPoint=CGPoint(x:0.5,y:0.05)
-        truck.zPosition=7
-        truck.isHidden=true
-        root.addSublayer(truck)
+
     }
 
     func update(at now: Double, frame: CGRect, force: Bool=false, desktopWindows: [WindowLedges.Window]?=nil) {
@@ -275,12 +309,17 @@ final class FrostScene {
                                             figureOwners:screens.count>1 ? owners : nil)
             } else { ledges=WindowLedges.visible(in:frame,testWindow:testWindow) }
             root.frame=CGRect(origin:.zero,size:frame.size)
+            let existing=Set((desktopWindows ?? WindowLedges.screenWindows(in:.zero,testWindow:testWindow)).map(\.id))
+            launched.formIntersection(existing)
+            lastLap=lastLap.filter { existing.contains($0.key) }
+            plowPuffTime=plowPuffTime.filter { existing.contains($0.key) }
             let ids=Set(ledges.map(\.id))
             changed=Set(banks.keys) != ids
             for id in Array(banks.keys) where !ids.contains(id) {
                 if let gone=banks.removeValue(forKey:id) {
                     gone.layer.removeFromSuperlayer()
                     gone.figures.removeFromSuperlayer()
+                    if let pass=laps.removeValue(forKey:id) { pass.sprite.removeFromSuperlayer();launched.remove(id) }
                     if (gone.depths.max() ?? 0)>2.5 {
                         for i in 0..<4 {
                             emitSnow(x:gone.ledge.rect.minX+gone.ledge.rect.width*CGFloat(i+1)/5,
@@ -328,12 +367,12 @@ final class FrostScene {
                 }
             }
             if let selected=ledges.first(where:{ $0.id == testWindow && $0.hasClearRoad })
-                         ?? ledges.first(where:{ $0.rect.maxY < frame.height-60 && $0.rect.width>90 && $0.hasClearRoad }) {
+                         ?? ledges.first(where:{ $0.hostsFigures && self.road($0) != nil }) {
                 focus=selected.id
             } else { focus=nil }
             CATransaction.commit()
         }
-        updateWindowPlow(at:now)
+        updateWindowPlows(at:now,frame:frame)
         if changed || now-lastPaint>=0.09 {
             CATransaction.begin();CATransaction.setDisableActions(true)
             lastPaint=now
@@ -418,39 +457,77 @@ final class FrostScene {
         }
     }
 
+    private func road(_ ledge:IceLedge) -> ClosedRange<CGFloat>? {
+        guard ledge.hostsFigures,let span=ledge.mainSpan,span.upperBound-span.lowerBound>=38 else {return nil}
+        return (span.lowerBound+2)...(span.upperBound-2)
+    }
+
+    private func begin(_ id:UInt32,at now:Double,direction:CGFloat) {
+        let sprite=Self.truckSprite()
+        sprite.setAffineTransform(CGAffineTransform(scaleX:direction,y:1))
+        root.addSublayer(sprite)
+        laps[id]=Lap(started:now,direction:direction,sprite:sprite)
+        launched.insert(id)
+    }
+
     @discardableResult
     func startWindowPlow(at now:Double) -> Bool {
-        guard lap==nil, let id=focus, let bank=banks[id], bank.ledge.rect.width>140 else { return false }
-        lap=Lap(id:id,started:now,lastBin:0)
+        guard let id=focus, let bank=banks[id], road(bank.ledge) != nil else { return false }
+        // A manual click on a window already plowing should not duplicate its truck.
+        if laps[id]==nil { begin(id,at:now,direction:1) }
         return true
     }
 
-    private func updateWindowPlow(at now:Double) {
-        if lap == nil, now-lastLap>5, let id=focus, let bank=banks[id],
-           bank.ledge.rect.width>140 && (bank.depths.max() ?? 0)>7.6 && bank.depths.reduce(0,+)>155 {
-            lap=Lap(id:id,started:now,lastBin:0)
-        }
-        guard var pass=lap,var bank=banks[pass.id],bank.ledge.hasClearRoad else { lap=nil;truck.isHidden=true;return }
-        let r=bank.ledge.rect
-        let duration=WinterMotion.duration(distance:r.width,minimum:3.8)
-        let progress=min(1,max(0,(now-pass.started)/duration))
-        let idx=min(bank.depths.count-1,Int(progress*Double(bank.depths.count-1)))
-        let x=r.minX+CGFloat(progress)*r.width
+    private func updateWindowPlows(at now:Double, frame:CGRect) {
         CATransaction.begin();CATransaction.setDisableActions(true)
-        truck.isHidden=false;truck.position=CGPoint(x:x,y:bank.ledge.edge(at:x)+1.6)
-        var swept:CGFloat=0
-        for i in pass.lastBin...max(pass.lastBin,idx) {
-            swept+=max(0,bank.depths[i]-0.6)
-            bank.depths[i]=min(0.6,bank.depths[i])
+        defer { CATransaction.commit() }
+        for ledge in ledges {
+            guard let span=road(ledge),var bank=banks[ledge.id] else {continue}
+            let id=ledge.id,r=ledge.rect
+            if laps[id]==nil {
+                let enough=(bank.depths.max() ?? 0)>7.6 && bank.depths.reduce(0,+)>155
+                guard !launched.contains(id) || (enough && now-(lastLap[id] ?? now)>5) else {continue}
+                let dock=relayDockFrame
+                let right=span.upperBound+frame.minX,left=span.lowerBound+frame.minX
+                let direction:CGFloat = !ledge.fillsScreen && dock.map { left >= $0.minX && left <= $0.maxX && (right >= $0.maxX-17 || right < $0.minX) } == true ? -1:1
+                begin(id,at:now,direction:direction)
+            }
+            guard var pass=laps[id] else { continue }
+            let start=pass.direction>0 ? span.lowerBound : span.upperBound
+            let end=pass.direction>0 ? span.upperBound : span.lowerBound
+            let duration=WinterMotion.duration(distance:abs(end-start),minimum:1.4)
+            let progress=CGFloat(min(1,max(0,(now-pass.started)/duration)))
+            let x=start+(end-start)*progress
+            let y=ledge.edge(at:x)+1.6
+            pass.sprite.isHidden=false
+            pass.sprite.position=CGPoint(x:x,y:y)
+            func bin(_ x:CGFloat)->Int {
+                min(bank.depths.count-1,max(0,Int((x-r.minX)/r.width*CGFloat(bank.depths.count-1))))
+            }
+            let a=bin(pass.lastX ?? start),b=bin(x)
+            var swept:CGFloat=0
+            for i in min(a,b)...max(a,b) {
+                swept+=max(0,bank.depths[i]-0.6);bank.depths[i]=min(0.6,bank.depths[i])
+            }
+            pass.lastX=x; laps[id]=pass; banks[id]=bank
+            if swept>0.9 && now-(plowPuffTime[id] ?? -10)>0.08 {
+                plowPuffTime[id]=now
+                emitSnow(x:x+12*pass.direction,y:r.minY+2,toward:pass.direction,count:4)
+            }
+            if progress>=1 {
+                let point=CGPoint(x:x+frame.minX,y:y+frame.minY)
+                if !ledge.fillsScreen,let dock=relayDockFrame,
+                   DockPlowLaunch.canLand(from:point,on:dock) {
+                    onPlowFinished?(DockPlowLaunch(window:id,point:point,direction:pass.direction))
+                }
+                laps.removeValue(forKey:id)?.sprite.removeFromSuperlayer()
+                lastLap[id]=now
+            }
         }
-        pass.lastBin=idx;lap=pass
-        banks[pass.id]=bank
-        CATransaction.commit()
-        if swept>0.9 && now-lastSweep>0.08 {
-            lastSweep=now
-            emitSnow(x:x+12,y:r.minY+2,toward:1,count:5)
+        for id in Array(laps.keys) where banks[id].flatMap({road($0.ledge)})==nil {
+            laps.removeValue(forKey:id)?.sprite.removeFromSuperlayer()
+            launched.remove(id)
         }
-        if progress>=1 { lap=nil;lastLap=now;truck.isHidden=true }
     }
 
     private static func makeTruck() -> CGImage? {

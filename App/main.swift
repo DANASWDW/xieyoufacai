@@ -489,6 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let frame = dockFrame.accept(DockWinterLayout.frame()) else { return }
         if let w=dockStage {
             if w.frame != frame { w.setFrame(frame,display:true,animate:false) }
+            (w.contentView as? DockWinterView)?.setRelayFrame(frame)
             return
         }
         let w=TopEdgeWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
@@ -499,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         w.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle,.stationary]
         let view=DockWinterView(frame:CGRect(origin:.zero,size:frame.size))
         view.protectWindows(protectedWindows,frame:frame)
+        view.setRelayFrame(frame)
         w.contentView=view
         w.setFrame(frame,display:true)
         w.orderFrontRegardless()
@@ -544,7 +546,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             func local(_ p:CGPoint)->CGPoint { CGPoint(x:p.x-w.frame.minX,y:p.y-w.frame.minY) }
             return (local(from),local(to))
         }
-        if let stage=dockStage,let v=stage.contentView as? DockWinterView {
+        let dockView=dockStage?.contentView as? DockWinterView
+        if let stage=dockStage,let v=dockView {
+            if frostFields.isEmpty { v.cancelRelay() }
+            else { v.retainRelayWindows(Set(sceneWindows.map(\.id))) }
             if let (from,to)=sweepPoints(for:stage) { v.sweep(from:from,to:to,shovel:sweepTool==2) }
             v.advance(at:now,density:density)
         }
@@ -552,8 +557,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let frost=(w.contentView as? SnowfallView)?.frost else { continue }
             frost.lightsMode=lightsMode
             frost.testWindow=(smoke || panel?.isKeyWindow == true) ? demoPanelID : nil
+            frost.relayDockFrame=dockStage?.frame
+            frost.onPlowFinished={ [weak self] launch in
+                guard let stage=self?.dockStage else {return}
+                (stage.contentView as? DockWinterView)?.enqueueRelay(launch,in:stage.frame)
+            }
             frost.update(at:now,frame:w.frame,desktopWindows:sceneWindows)
             if let (from,to)=sweepPoints(for:w) { frost.sweep(from:from,to:to,shovel:sweepTool==2,at:now) }
+        }
+        let airborne=dockView?.airborneRelay(at:now) ?? []
+        for w in frostFields {
+            (w.contentView as? SnowfallView)?.frost?.showRelay(airborne,in:w.frame,coveredBy:sceneWindows)
         }
         for w in fields {
             guard let particles=w.contentView as? SnowfallView else { continue }
@@ -601,6 +615,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               maxed.first?.roundLeft==false,maxed.first?.roundRight==false
         else { finish("rounding or occlusion on window corners is wrong") }
         let syntheticFrame=CGRect(x:0,y:0,width:900,height:600)
+        guard maxed.first?.fillsScreen == true, ledges.allSatisfy({!$0.fillsScreen})
+        else { finish("fullscreen window was not distinguished from a normal window") }
+        let lane=CGRect(x:20,y:0,width:840,height:180)
+        let modelScene=FrostScene(parent:CALayer())
+        var launches:[DockPlowLaunch]=[]
+        modelScene.relayDockFrame=lane
+        modelScene.onPlowFinished={ launches.append($0) }
+        let yard:[WindowLedges.Window]=[
+            .init(id:785,rect:CGRect(x:60,y:140,width:180,height:116)),
+            .init(id:786,rect:CGRect(x:310,y:210,width:200,height:110)),
+            .init(id:787,rect:CGRect(x:760,y:130,width:135,height:120))]
+        modelScene.update(at:0,frame:syntheticFrame,force:true,desktopWindows:yard)
+        guard modelScene.plowingWindowIDs==Set(yard.map(\.id)) else {finish("new window trucks were not started independently")}
+        modelScene.update(at:4,frame:syntheticFrame,force:true,desktopWindows:yard)
+        guard launches.count==3,
+              launches.contains(where:{$0.window==785 && abs($0.point.x-238)<0.01}),
+              launches.contains(where:{$0.window==786 && abs($0.point.x-508)<0.01}),
+              launches.contains(where:{$0.window==787 && abs($0.point.x-762)<0.01 && $0.direction == -1})
+        else {finish("normal ledges did not issue exactly one matching landing point per window")}
+        let fullScene=FrostScene(parent:CALayer())
+        fullScene.relayDockFrame=lane
+        fullScene.onPlowFinished={launches.append($0)}
+        let full:[WindowLedges.Window]=[.init(id:888,rect:CGRect(x:0,y:0,width:900,height:624))]
+        fullScene.update(at:0,frame:syntheticFrame,force:true,desktopWindows:full)
+        guard fullScene.plowingWindowIDs==Set([888]) else {finish("maximized window has no native plow pass")}
+        fullScene.update(at:16,frame:syntheticFrame,force:true,desktopWindows:full)
+        guard launches.count==3,fullScene.plowingWindowIDs.isEmpty else {finish("maximized window truck fell instead of disappearing")}
+        let orderedLaunches=launches.sorted{$0.window<$1.window}
+        for launch in orderedLaunches {
+            let relay=DockPlowRelay(launch:launch,frame:lane,began:10)
+            let partial=relay.sample(at:10+relay.fall/2)
+            let contact=relay.sample(at:10+relay.fall+0.000001)
+            let moving=relay.sample(at:10+relay.fall+0.5)
+            guard !partial.onDock, partial.point.x==launch.point.x,
+                  abs(contact.point.x-launch.point.x)<0.01,contact.onDock,
+                  (moving.point.x-contact.point.x)*launch.direction>30,
+                  relay.sample(at:30).done
+            else {finish("truck did not fall straight, land in place and push to the end")}
+        }
+        guard !DockPlowLaunch.canLand(from:CGPoint(x:3,y:270),on:lane)
+        else {finish("truck would jump to the Dock from outside its horizontal reach")}
+        let testLane=DockWinterView(frame:CGRect(origin:.zero,size:lane.size))
+        let first=orderedLaunches[0], second=orderedLaunches[1]
+        testLane.enqueueRelay(first,in:lane)
+        testLane.enqueueRelay(second,in:lane)
+        testLane.advance(at:0,density:150)
+        guard testLane.relayOccupied,testLane.waitingForRelay,!testLane.model.roadOccupied,
+              testLane.airborneRelay(at:0.1).count==2
+        else {finish("multiple arrivals did not reserve the street and wait their turn")}
+        let roll=DockPlowRelay(launch:first,frame:lane,began:0)
+        testLane.advance(at:roll.fall+0.01,density:150)
+        guard let x=testLane.relayDockX,abs(x-(first.point.x-lane.minX))<1
+        else {finish("real Dock renderer did not start plowing at the landing point")}
+        var snowRoute=DockWinterModel()
+        for i in 0...30 {snowRoute.deposit(fraction:CGFloat(i)/30,amount:3)}
+        let leftBefore=snowRoute.surface(at:0.2)
+        snowRoute.relaySweep(from:0.45,to:0.7)
+        guard snowRoute.surface(at:0.2)==leftBefore, snowRoute.surface(at:0.54)<0.21
+        else {finish("handoff plow cleared behind the landing position")}
+        print("Window/Dock handoff checks passed: simultaneous openings, three distinct landings, both directions, no fullscreen drop, one vehicle in lane.")
         let syntheticScene=FrostScene(parent:CALayer())
         syntheticScene.update(at:0,frame:syntheticFrame,force:true,desktopWindows:many)
         guard many.allSatisfy({ (3...6).contains(syntheticScene.snowmen(on:$0.id).count) }),
