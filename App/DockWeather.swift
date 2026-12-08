@@ -73,7 +73,7 @@ enum DockWeather {
     }
 
     private static let flockInterval: CGFloat=12
-    static let leavesPerFlock=10
+    static let leavesPerFlock=14
     static let leadLeafDuration: CGFloat=5.15
     private static func flightGroup(_ group: Int) -> [Flight] {
         guard group>=0 else { return [] }
@@ -81,11 +81,12 @@ enum DockWeather {
         let rightward=direction(at:start)>0
         return (0..<leavesPerFlock).map { i in
             let j=CGFloat(i)
-            let lands=[1,3,6,8].contains(i)
-            let base: [CGFloat]=[1,0.29,1,0.43,1,1,0.61,1,0.72,1]
+            let lands=[1,3,6,8,10,12].contains(i)
+            let base: [CGFloat]=[1,0.29,1,0.43,1,1,0.61,1,0.72,1,0.20,1,0.81,1]
             let offset=0.052*sin(CGFloat(group)*2.11+j*1.81)
-            let end=lands ? min(0.76,max(0.24,base[i]+offset)) : 1
-            return Flight(id:group*leavesPerFlock+i,start:start+0.92+j*0.36,duration:leadLeafDuration+j*0.11,
+            let end=lands ? min(0.86,max(0.14,base[i]+offset)) : 1
+            let delay=i<10 ? 0.92+j*0.36 : 2.45+(j-10)*0.35
+            return Flight(id:group*leavesPerFlock+i,start:start+delay,duration:leadLeafDuration+j*0.11,
                           rightward:rightward,end:end,landing:lands,
                           height:24+(j*11).truncatingRemainder(dividingBy:48),
                           scale:0.76+(j*0.14).truncatingRemainder(dividingBy:0.43),
@@ -138,6 +139,13 @@ struct DockLeafLitter {
         let low=min(from,to)-reach,high=max(from,to)+reach
         cargo.append(contentsOf:fallen.filter{ (low...high).contains($0.fraction) })
         fallen.removeAll { (low...high).contains($0.fraction) }
+    }
+
+    /// Transfer one nearby leaf to Sandy, leaving the plow cargo untouched.
+    mutating func vacuum(near fraction: CGFloat, reach: CGFloat) -> DockWeather.GroundLeaf? {
+        guard reach>=0, let i=fallen.indices.min(by:{abs(fallen[$0].fraction-fraction)<abs(fallen[$1].fraction-fraction)}),
+              abs(fallen[i].fraction-fraction)<=reach else { return nil }
+        return fallen.remove(at:i)
     }
 
     mutating func finishPass() { cargo.removeAll(keepingCapacity:true) }

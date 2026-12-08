@@ -586,7 +586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func runTopEdgeSmokeTest() {
         func finish(_ error: String? = nil) -> Never {
             if let error { FileHandle.standardError.write(Data(("Top-edge test failed: " + error + "\n").utf8)) }
-            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, floating Sandy, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two static edge snowmen and progressively rolling plow snowballs, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, three to six per-window snowmen and real-window group tracking, accumulation and bundled resources.") }
+            else { print("Smoke test passed: background-only downward snowfall, top-only switch, Dock icon and menu, reopen controls, density, pause/resume, pointer brushing and shovel, full-width Dock snow with thin, attached corner seams with a full-width melt edge and all seven building sprites and the Moai chimney, boating school bubbles and orbiting burger, spaced festive trees, rendered reef, shells and rocks, two-minute bilateral burger trips, compact porthole residences and daily postal schedule, snow peaks, bounded snowman sway, stronger 60-second wind, fuller slower leaf flights and plow pickup, eave knots, lanterns and high-contrast animated bucket handle lights, glowing hot dog and seven orbiting ingredients, three juggling acts, Sandy’s rooftop glow and active leaf vacuum, Squidward blowing bubbles and restored warm cash-bag glow, resident scarves, Gary and Patrick’s rooftop burger cycle, planted-foot gait and slower walks, neighborhood doors, guest visits and exclusive vehicle scheduling, slower shared vehicle speed and deep-snow threshold, five-second sleigh lead, vehicle clearance and two static edge snowmen and progressively rolling plow snowballs, verified small/mid/large ratios, immediate snow and rounded corner seams on all eligible windows, three to six per-window snowmen and real-window group tracking, accumulation and bundled resources.") }
             fflush(stdout)
             exit(error == nil ? 0 : 1)
         }
@@ -1149,8 +1149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
               firstGust.count>=4,otherGust.count>=4,
               (firstLater.first?.position.x ?? 0)>(firstGust.first?.position.x ?? windWidth),
               (otherLater.first?.position.x ?? windWidth)<(otherGust.first?.position.x ?? 0),
-              intervals.allSatisfy({ DockWeather.leaves(at:$0,width:windWidth,ground:27).count<=10 }),
-              intervals.contains(where:{ DockWeather.leaves(at:$0,width:windWidth,ground:27).count>=8 }),
+              intervals.allSatisfy({ DockWeather.leaves(at:$0,width:windWidth,ground:27).count<=DockWeather.leavesPerFlock }),
+              intervals.contains(where:{ DockWeather.leaves(at:$0,width:windWidth,ground:27).count>=10 }),
               let leafFirst=firstGust.first,let leafLater=firstLater.first,
               abs((leafLater.position.x-leafFirst.position.x)/windWidth-0.24/5.15)<0.0001,
               DockWeather.leaves(at:11,width:windWidth,ground:27).isEmpty,
@@ -1164,37 +1164,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         else { finish("dropped frames delay the minute change") }
         let firstLandings=DockWeather.landings(after:0,through:10)
         let laterLandings=DockWeather.landings(after:60,through:70)
-        guard firstLandings.count==4,laterLandings.count==4,
-              firstLandings.allSatisfy({ (0.23...0.77).contains($0.fraction) }),
+        guard firstLandings.count==6,laterLandings.count==6,
+              firstLandings.allSatisfy({ (0.13...0.87).contains($0.fraction) }),
               DockWeather.landings(after:9,through:11).isEmpty
         else { finish("leaves did not split into airborne and grounded groups") }
         var leafTest=DockLeafLitter()
         leafTest.add(firstLandings);leafTest.add(firstLandings)
-        guard let target=firstLandings.min(by:{ $0.fraction<$1.fraction }),leafTest.fallen.count==4
+        guard let target=firstLandings.min(by:{ $0.fraction<$1.fraction }),leafTest.fallen.count==6
         else { finish("fallen leaves were unstable or duplicated") }
         leafTest.scoop(from:0,to:target.fraction+0.001,reach:0)
-        guard leafTest.cargo.map(\.id)==[target.id],leafTest.fallen.count==3
+        guard leafTest.cargo.map(\.id)==[target.id],leafTest.fallen.count==5
         else { finish("plow cleared leaves it had not reached") }
         leafTest.scoop(from:1,to:target.fraction,reach:0)
-        guard leafTest.fallen.isEmpty,leafTest.cargo.count==4 else { finish("reverse pass did not pick up swept leaves") }
+        guard leafTest.fallen.isEmpty,leafTest.cargo.count==6 else { finish("reverse pass did not pick up swept leaves") }
         leafTest.finishPass()
         guard leafTest.cargo.isEmpty else { finish("leaves were not carried out at the end") }
         let litterView=DockWinterView(frame:CGRect(x:0,y:0,width:590,height:DockWinterLayout.height))
-        var sawLitter=false,sawCargo=false,cargoWasCleared=false
+        var sawLitter=false,sawCargo=false,cargoWasCleared=false,sawVacuum=false
+        var lastVacuumID: Int?
         for n in 0..<5500 {
             let previous=Set(litterView.leafLitter.fallen.map(\.id))
             let wasPlowing=litterView.model.truckInLane
             litterView.advance(at:Double(n)*0.055,density:150)
             let current=Set(litterView.leafLitter.fallen.map(\.id))
             let plowing=litterView.model.truckInLane
-            guard previous.isSubset(of:current) || wasPlowing || plowing
-            else { finish("a landed leaf vanished before the actual plow reached it") }
+            let picked=litterView.sandyLeaf?.leaf.id
+            if let picked,picked != lastVacuumID {
+                guard !current.contains(picked) else { finish("vacuumed leaf stayed on snow") }
+                sawVacuum=true
+                lastVacuumID=picked
+            }
+            let allowed=current.union(picked.map{[$0]} ?? [])
+            guard previous.isSubset(of:allowed) || wasPlowing || plowing || litterView.relayOccupied
+            else { finish("a landed leaf vanished before the plow or vacuum reached it") }
             sawLitter = sawLitter || (!plowing && current.count>=3)
             sawCargo = sawCargo || (plowing && !litterView.leafLitter.cargo.isEmpty)
             cargoWasCleared = cargoWasCleared || (wasPlowing && !plowing && sawCargo && litterView.leafLitter.cargo.isEmpty)
-            if sawLitter && sawCargo && cargoWasCleared { break }
+            if sawLitter && sawCargo && cargoWasCleared && sawVacuum { break }
         }
-        guard sawLitter,sawCargo,cargoWasCleared else { finish("Dock view never collected and removed real landed leaves") }
+        guard sawLitter,sawCargo,cargoWasCleared,sawVacuum else { finish("Dock view never collected and removed real landed leaves") }
         let planted=DockWinterView.festiveTrees(width:dock.frame.width)
         let compact=DockWinterView.festiveTrees(width:360)
         let snowfolk=DockWinterView.festiveSnowmen(width:dock.frame.width)

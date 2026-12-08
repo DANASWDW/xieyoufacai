@@ -483,6 +483,49 @@ final class DockWinterView: NSView {
     private var weatherStart: Double?
     private(set) var weatherTime: CGFloat=0
     private(set) var leafLitter=DockLeafLitter()
+    private let sandySeed=UInt64.random(in:0...UInt64.max)
+    private var sandyCycle=0
+    private var sandyCycleStart: CGFloat=0
+    private var sandyLastPickup: CGFloat = -10
+    private(set) var sandyLeaf: (leaf:DockWeather.GroundLeaf,born:CGFloat)?
+    private var sandyRoute: DockSandyRoute {
+        .init(width:bounds.width,home:sceneBuildingCenters[5],seed:sandySeed)
+    }
+    private var sandyPose: DockSandyRoute.Pose {
+        sandyRoute.pose(cycle:sandyCycle,elapsed:weatherTime-sandyCycleStart)
+    }
+    private var sandyBuildingScale: CGFloat { min(0.90,max(0.32,(bounds.width-2*Self.trafficInset)*0.09/67)) }
+    private var sandySpriteScale: CGFloat { min(0.84,max(0.59,sandyBuildingScale)) }
+
+    private func sandyVehicleClearance(at x: CGFloat) -> CGFloat {
+        let w=bounds.width,inset=Self.trafficInset,span=max(0,w-2*inset)
+        var lift: CGFloat=0
+        func avoid(_ vehicle: CGFloat, radius: CGFloat) {
+            let f=max(0,min(1,(radius-abs(x-vehicle))/33))
+            lift=max(lift,43*f*f*(3-2*f))
+        }
+        if model.truckInLane { avoid(inset+model.truck*span,radius:71) }
+        if let relayPaint { avoid(relayPaint.x,radius:66) }
+        if let progress=model.sleighProgress {
+            let forward=model.sleighLeads ? model.leftToRight : sin(progress*2*CGFloat.pi)>=0
+            let wave: CGFloat=model.sleighLeads ? (forward ? progress : 1-progress)
+                : (progress<=0.5 ? progress*2 : (1-progress)*2)
+            let center=inset+DockWinterModel.clearance*0.5+(span-DockWinterModel.clearance)*wave
+            avoid(center,radius:94)
+        }
+        return lift
+    }
+
+    private func sandyPickup() {
+        guard weatherTime-sandyLastPickup>=DockSandyRoute.pickupGap,bounds.width>120 else { return }
+        let p=sandyPose
+        guard p.walks,sandyVehicleClearance(at:p.x)<3 else { return }
+        let nozzle=p.x+p.facing*27*sandySpriteScale
+        if let leaf=leafLitter.vacuum(near:nozzle/bounds.width,reach:13/bounds.width) {
+            sandyLastPickup=weatherTime
+            sandyLeaf=(leaf,weatherTime)
+        }
+    }
     private struct FallingGrain {
         var x:CGFloat
         var y:CGFloat
@@ -528,13 +571,18 @@ final class DockWinterView: NSView {
         let lastWeather=weatherTime
         weatherTime=CGFloat(max(0,time-(weatherStart ?? time)))
         leafLitter.add(DockWeather.landings(after:max(lastWeather,weatherTime-2),through:weatherTime))
+        let route=sandyRoute
+        while weatherTime-sandyCycleStart>=route.duration(sandyCycle) {
+            sandyCycleStart+=route.duration(sandyCycle)
+            sandyCycle+=1
+        }
         let previousPass=model.pass, previousTruck=model.truck
-        let sceneActors: Set<DockResident> = [.star,.gary]
+        let sceneActors: Set<DockResident> = [.star,.gary,.sandy]
         let reserved=relayOccupied || waitingForRelay
         let traffic=model.roadOccupied || relayOccupied
         let clearing=patrick.wantsRoad || patrick.onRoad || reserved
         let shoppers=commerce.step(dt,layout:commerceLayout,date:date,elapsed:weatherTime,vehicle:traffic,
-                                   avoid:neighbors.actors.union([.star]),pauseAdmissions:clearing)
+                                   avoid:neighbors.actors.union([.star,.sandy]),pauseAdmissions:clearing)
         let people=neighbors.step(dt,centers:sceneBuildingCenters,width:bounds.width,
                                   vehicle:traffic,avoid:commerce.actors.union(sceneActors),pauseAdmissions:clearing)
         let safe = !traffic && commerce.actors.isEmpty && neighbors.actors.isEmpty
@@ -554,6 +602,8 @@ final class DockWinterView: NSView {
                              reach:15/bounds.width)
         }
         if previousPass == .plowing && model.pass == .settling { leafLitter.finishPass() }
+        if let pick=sandyLeaf,weatherTime-pick.born>=DockSandyRoute.flightTime { sandyLeaf=nil }
+        sandyPickup()
         let span=bounds.width-powderInset*2
         if span>180 {
             let n=max(16,min(65,Int(CGFloat(density)*0.26)))
@@ -2209,7 +2259,7 @@ final class DockWinterView: NSView {
         base+scale*82+min(8,max(0,(500-width)*0.042))+2.2*sin(time*1.65)
     }
 
-    private func floatingSandy(at time: CGFloat) {
+    private func sandyWithVacuum(at time: CGFloat, gait: CGFloat, walks: Bool) {
         let c=Self.hotDogColor
         let teal=c(0x84e6d8), mist=c(0xc7f6ea), suit=c(0xf1fbec)
         let fur=c(0xc88255), darkFur=c(0x9c5d48), cream=c(0xffd7a7), pink=c(0xef7da9)
@@ -2222,7 +2272,7 @@ final class DockWinterView: NSView {
             g.drawRadialGradient(glow,startCenter:CGPoint(x:0,y:2),startRadius:5.0,endCenter:CGPoint(x:0,y:2),
                                  endRadius:28+2*p,options:[])
         }
-        pose(0,0,angle:5*sin(time*1.65)) {
+        pose(0,0,angle:walks ? 0 : 2.4*sin(time*1.65)) {
             let tail=NSBezierPath()
             tail.move(to:CGPoint(x:-7,y:-10))
             tail.curve(to:CGPoint(x:-20,y:-9),controlPoint1:CGPoint(x:-11,y:-17),controlPoint2:CGPoint(x:-20,y:-16))
@@ -2232,15 +2282,29 @@ final class DockWinterView: NSView {
             line([CGPoint(x:-19,y:-6),CGPoint(x:-17,y:-1),CGPoint(x:-14,y:1)],fur,1.4)
             box(-9.6,-14.9,19.2,13.4,5.2,ink)
             box(-8.5,-13.75,17,11.4,4.15,suit)
-            for x in [-5.1,1.9] {
-                box(x,-18.6,4.1,6.4,1.35,ink)
-                box(x+0.45,-17.6,3.2,4.6,0.91,c(0xc1dfde))
-                box(x-0.22,-18.0,4.8,2.0,0.77,c(0x804f69))
+            for (i,foot) in [-5.1,1.9].enumerated() {
+                let swing=walks ? sin(gait+CGFloat(i)*CGFloat.pi) : 0
+                let x=foot+2.2*swing,h=max(0,swing)*2.2
+                box(x,-18.6+h,4.1,6.4,1.35,ink)
+                box(x+0.45,-17.6+h,3.2,4.6,0.91,c(0xc1dfde))
+                box(x-0.22,-18.0+h,4.8,2.0,0.77,c(0x804f69))
             }
-            let lift=2.1*sin(time*4.25)
-            let arm=[CGPoint(x:6.5,y:-6),CGPoint(x:10.9,y:-7),CGPoint(x:14.6,y:-1+lift)]
+            // Canister, flexible hose, metal wand and a bright teal nozzle.
+            box(-15.9,-15.8,8.8,10.6,2.2,ink)
+            box(-15,-14.8,7.1,8.5,1.7,c(0x33968e))
+            box(-14.3,-10,5.5,2.2,1,c(0x8ae4cb))
+            let hose=NSBezierPath()
+            hose.move(to:CGPoint(x:-11,y:-7))
+            hose.curve(to:CGPoint(x:15,y:-8),controlPoint1:CGPoint(x:-12,y:-21),controlPoint2:CGPoint(x:11,y:-16))
+            ink.setStroke();hose.lineWidth=3;hose.stroke()
+            c(0x577c86).setStroke();hose.lineWidth=1.4;hose.stroke()
+            let wand=[CGPoint(x:14,y:-7),CGPoint(x:24.7,y:-16.7)]
+            line(wand,ink,4.1);line(wand,c(0xc9ddda),2.5)
+            box(22.3,-18.1,7.3,3.1,1.2,ink)
+            box(23.0,-17.4,6.0,1.7,0.8,c(0x82e4cc))
+            let arm=[CGPoint(x:6.5,y:-6),CGPoint(x:10.9,y:-7),CGPoint(x:15.2,y:-7)]
             line(arm,ink,4.05);line(arm,suit,2.80)
-            oval(12.5,-2.5+lift,4.9,4.6,suit)
+            oval(12.5,-8.7,4.9,4.6,suit)
             line([CGPoint(x:-6.1,y:-6),CGPoint(x:-10.9,y:-8.2),CGPoint(x:-11.5,y:-10.2)],suit,3.1)
             oval(-4.0,-10.1,4.7,4.4,c(0xf0b643))
             line([CGPoint(x:-2.8,y:-8.8),CGPoint(x:-1.4,y:-7.1),CGPoint(x:-0.6,y:-8.5)],darkFur,0.73)
@@ -2280,6 +2344,43 @@ final class DockWinterView: NSView {
             let color=mist.withAlphaComponent(0.59+0.19*p)
             line([CGPoint(x:x-size,y:y),CGPoint(x:x+size,y:y)],color,0.73)
             line([CGPoint(x:x,y:y-size),CGPoint(x:x,y:y+size)],color,0.75)
+        }
+    }
+
+    private func paintSandy(base: CGFloat, snowHeight: (CGFloat)->CGFloat) {
+        let w=bounds.width
+        let p=sandyPose
+        let scale=sandySpriteScale+(sandyBuildingScale-sandySpriteScale)*p.lift
+        let roof=Self.sandyMedallionCenter(base:base,scale:sandyBuildingScale,width:w,time:weatherTime)
+        let fraction=min(1,max(0,p.x/w))
+        let evade=p.walks ? sandyVehicleClearance(at:p.x) : 0
+        let snow=base+snowHeight(fraction)
+        let groundCenter=snow+18.6*scale
+        let y=groundCenter+(roof-groundCenter)*p.lift+evade
+        let nozzle=CGPoint(x:p.x+p.facing*27*scale,y:y-16.2*scale)
+        let time=weatherTime
+        pose(p.x,y,p.facing*scale,scale) {
+            sandyWithVacuum(at:time,gait:p.gait,walks:p.walks && evade<5)
+        }
+        let index=Int(time/DockSandyRoute.ambientInterval)
+        // Never more than two floating leaves in this local effect, plus one actual ground pickup.
+        for id in max(0,index-1)...index {
+            let u=(time-CGFloat(id)*DockSandyRoute.ambientInterval)/DockSandyRoute.ambientLifetime
+            guard u>=0,u<1 else { continue }
+            let remaining=1-u*u
+            let swirl=sin(u*6.6+CGFloat(id%5))*5*remaining
+            let dx=p.facing*(14+CGFloat(id%3)*4)*remaining
+            let dy=(7+CGFloat(id%4)*3)*remaining
+            drawMapleLeaf(.init(position:CGPoint(x:nozzle.x+dx,y:nozzle.y+dy+swirl),
+                angle:CGFloat(id%5)*31+u*170,scale:scale*(0.85-0.55*u),
+                opacity:min(1,u*9)*(1-pow(u,5)),tint:id%3))
+        }
+        if let pick=sandyLeaf {
+            let k=min(1,max(0,(time-pick.born)/DockSandyRoute.flightTime))
+            let u=k*k
+            let x=pick.leaf.fraction*w, startY=base+snowHeight(pick.leaf.fraction)+1.1
+            drawMapleLeaf(.init(position:CGPoint(x:x+(nozzle.x-x)*u,y:startY+(nozzle.y-startY)*u+17*sin(k*CGFloat.pi)),
+                angle:pick.leaf.tilt+230*k,scale:pick.leaf.scale*(1-0.73*u),opacity:1-pow(k,6),tint:pick.leaf.tint))
         }
     }
 
@@ -2885,9 +2986,6 @@ final class DockWinterView: NSView {
             } else if building == .pineapple {
                 let y=Self.jugglerCenter(base:base,scale:scale,time:weatherTime)
                 pose(x,y,scale,scale) { jugglingSponge(at:weatherTime) }
-            } else if building == .dome {
-                let y=Self.sandyMedallionCenter(base:base,scale:scale,width:w,time:weatherTime)
-                pose(x,y,scale,scale) { floatingSandy(at:weatherTime) }
             } else if building == .moai {
                 let y=Self.squidRoofCenter(base:base,scale:scale,time:weatherTime)
                 pose(x+Self.squidRoofShift*scale,y,scale,scale) { squidBlowingBubbles(at:weatherTime) }
@@ -2922,6 +3020,8 @@ final class DockWinterView: NSView {
             let lean=DockWeather.snowmanAngle(at:weatherTime,x:x/w,index:8+i)
             pose(x,base-SnowProfile.lowerAtCorner(x,width:w,radius:DockWinterLayout.corner),angle:lean) { snowman(0.70) }
         }
+
+        paintSandy(base:base,snowHeight:landingHeight)
 
         for trip in neighbors.trips.sorted(by:{ $0.lane<$1.lane }) {
             let p=trip.pose(at:neighbors.now)
