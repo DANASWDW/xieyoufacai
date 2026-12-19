@@ -35,11 +35,22 @@ private final class TopEdgeSnowView: NSView {
     var frameTime: Double = 0
     var intensity = 150
     var salt: Double = 0
+    var linkedFlakes:[(point:CGPoint,radius:CGFloat)]?
     override var isOpaque: Bool { false }
 
     override func draw(_ dirtyRect: NSRect) {
         // Clip even at rounded edges of individual particles.
         NSBezierPath(rect:bounds).addClip()
+        if let flakes=linkedFlakes {
+            for flake in flakes {
+                let x=flake.point.x,y=flake.point.y,r=flake.radius
+                NSColor.black.withAlphaComponent(0.28).setFill()
+                NSBezierPath(ovalIn:CGRect(x:x-r-0.45,y:y-r-0.45,width:r*2+0.9,height:r*2+0.9)).fill()
+                NSColor.white.withAlphaComponent(0.96).setFill()
+                NSBezierPath(ovalIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)).fill()
+            }
+            return
+        }
         let n = max(3, Int(bounds.width/640*Double(intensity)/10))
         for i in 0..<n {
             let seed = Double(i) + salt
@@ -48,7 +59,7 @@ private final class TopEdgeSnowView: NSView {
             let position = sin(seed*138.417)*43758.5453
             let x = 2 + (position-floor(position))*max(1,bounds.width-4) + sin(frameTime*0.83+seed)*1.15
             let y = 5-travel
-            let opacity = max(0,min(1,min(y/0.8,(4-y)/0.8)))
+            let opacity = max(0,min(1,(y+0.2)/0.8))
             guard opacity > 0 else { continue }
             let radius = i%4 == 0 ? 0.94 : 0.60
             NSColor.black.withAlphaComponent(0.33*opacity).setFill()
@@ -101,6 +112,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var snowAmount: NSSegmentedControl?
     private var snowScope: NSSegmentedControl?
     private var musicButton: NSButton?
+    private var versionLabel:NSTextField?
+    private var versionReminder:NSTextField?
+    private var smokeSeenVersion:String?
+    private let installedVersion=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String
     private let smoke = CommandLine.arguments.contains("--desktop-smoke-test")
     private let startTime = ProcessInfo.processInfo.systemUptime
     private let appName = Bundle.main.object(forInfoDictionaryKey:"CFBundleDisplayName") as? String ?? ProjectRuntime.displayName
@@ -224,7 +239,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let resetFont=NSButton(title:tr("System Font","系統字體","系统字体"),target:self,action:#selector(useSystemFont))
             let fontRow=NSStackView(views:[fontButton,resetFont])
             fontRow.spacing=12
-            let stack=NSStackView(views:[hero,languageRow,fontRow,dockBox,scene,toggle,scopeRow,amountRow,toolRow,windRow,extras,hint])
+            let versionText=installedVersion.map {
+                tr("Version v\($0)","目前版本 v\($0)","当前版本 v\($0)")
+            } ?? ""
+            let version=NSTextField(labelWithString:versionText)
+            version.font = .monospacedDigitSystemFont(ofSize:11,weight:.regular)
+            version.textColor = .secondaryLabelColor
+            version.identifier=NSUserInterfaceItemIdentifier("installedVersion")
+            version.isSelectable=true
+            let reminder=NSTextField(labelWithString:tr("New version installed","已更新至新版本","已更新到新版本"))
+            reminder.font = .systemFont(ofSize:11,weight:.semibold)
+            reminder.textColor = .systemGreen
+            reminder.identifier=NSUserInterfaceItemIdentifier("newVersionReminder")
+            reminder.isHidden=true
+            let versionRow=NSStackView(views:[version,reminder])
+            versionRow.spacing=10;versionRow.alignment = .firstBaseline
+            versionRow.isHidden=installedVersion==nil
+            let stack=NSStackView(views:[hero,languageRow,fontRow,dockBox,scene,toggle,scopeRow,amountRow,toolRow,windRow,extras,hint,versionRow])
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing=14
             stack.translatesAutoresizingMaskIntoConstraints=false
             applyPanelFont(to:stack)
@@ -237,12 +268,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 hint.widthAnchor.constraint(lessThanOrEqualToConstant:348)
             ])
             panel=w; sceneButton=scene; dockSnowButton=dockBox; snowButton=toggle; snowAmount=amounts; snowScope=scope; musicButton=music; toolControl=tools; windControl=winds
+            versionLabel=version;versionReminder=reminder
             w.center()
+        }
+        guard let panel else {return}
+        if !panel.isVisible,let version=installedVersion {
+            let seen=smoke ? smokeSeenVersion : defaults.string(forKey:"lastAcknowledgedAppVersion")
+            versionReminder?.isHidden = (seen==version)
         }
         syncPanel()
         NSApp.activate(ignoringOtherApps:true)
-        panel?.deminiaturize(nil)
-        panel?.makeKeyAndOrderFront(nil)
+        panel.deminiaturize(nil)
+        panel.makeKeyAndOrderFront(nil)
+        if panel.isVisible,let version=installedVersion,versionReminder?.isHidden==false {
+            if smoke {smokeSeenVersion=version}
+            else {defaults.set(version,forKey:"lastAcknowledgedAppVersion")}
+        }
     }
 
     private func applyPanelFont(to view:NSView) {
@@ -409,7 +450,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateSnowFields() {
         let screenRects=snow && !pausedForSession ? NSScreen.screens.map(fieldRect(on:)).filter { $0.height>40 } : []
-        let background=immersive ? screenRects : []
+        let background=immersive && snow && !pausedForSession
+            ? NSScreen.screens.map(\.frame).filter { $0.height>40 } : []
         let foreground=videoScene ? screenRects : []
         func overlay(in rect: CGRect, frost: Bool) -> NSWindow {
             let w=TopEdgeWindow(contentRect:rect,styleMask:.borderless,backing:.buffered,defer:false)
@@ -428,6 +470,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let view=SnowfallView(frame:CGRect(origin:.zero,size:rect.size))
             if frost { view.setFrost(true) }
             else {
+                if let screen=NSScreen.screens.first(where:{$0.frame==rect}) {
+                    view.hiddenTopInset=rect.maxY-fieldRect(on:screen).maxY
+                }
                 view.protectWindows(protectedWindows,frame:rect)
                 view.advance(at:ProcessInfo.processInfo.systemUptime-startTime,density:density)
             }
@@ -615,7 +660,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         for w in fields {
             guard let particles=w.contentView as? SnowfallView else { continue }
-            let receiver=frostFields.first { $0.frame == w.frame }?.contentView as? SnowfallView
+            let receiver=frostFields.first {
+                $0.frame.origin==w.frame.origin && $0.frame.width==w.frame.width
+            }?.contentView as? SnowfallView
             particles.userWind=windOptions[selectedWind+2]
             particles.advance(at:now,density:density,depositOn:receiver?.frost)
         }
@@ -623,6 +670,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let canvas=w.contentView as? TopEdgeSnowView else { continue }
             canvas.frameTime=now
             canvas.intensity=density
+            if let field=fields.first(where:{$0.frame.contains(w.frame)}),
+               let source=field.contentView as? SnowfallView {
+                canvas.linkedFlakes=source.edgeFlakes(in:w.frame.offsetBy(dx:-field.frame.minX,dy:-field.frame.minY))
+            } else {canvas.linkedFlakes=nil}
             canvas.needsDisplay=true
         }
     }
@@ -1655,6 +1706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let view=edges.first?.contentView as? TopEdgeSnowView else { finish("snow canvas missing") }
         func bitmap(at time: Double) -> NSBitmapImageRep? {
             view.frameTime=time
+            view.linkedFlakes=nil
             guard let rep=view.bitmapImageRepForCachingDisplay(in:view.bounds) else { return nil }
             view.cacheDisplay(in:view.bounds,to:rep)
             return rep
@@ -1685,14 +1737,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard brushed.sweep(fraction:0.5,direction:1,shovel:true)>0 else { finish("dock shovel did not remove snow") }
         let before=snowView.snapshot()
         let now=ProcessInfo.processInfo.systemUptime-startTime
-        snowView.advance(at:now+0.04,density:density)
+        snowView.protectWindows([],frame:field.frame)
+        guard let screen=NSScreen.screens.first(where:{$0.frame==field.frame}),
+              before.allSatisfy({$0.position.y>=snowView.bounds.maxY}),
+              !snowView.snowRegionContains(CGPoint(x:field.frame.width/2,y:field.frame.height-10)),
+              snowView.snowRegionContains(CGPoint(x:2,y:field.frame.height-snowView.hiddenTopInset-2)),
+              abs(field.frame.maxY-screen.frame.maxY)<0.2 else {
+            finish("full-screen flakes must enter from the physical top without covering the menu-bar body")
+        }
+        let band=CGRect(x:0,y:snowView.bounds.height-TopEdge.height,width:snowView.bounds.width,height:TopEdge.height)
+        var sawTopFlakes=false
+        for frame in 1...560 {
+            snowView.advance(at:now+Double(frame)*0.04,density:density)
+            if frame<=80 && !snowView.edgeFlakes(in:band).isEmpty {sawTopFlakes=true}
+        }
+        let distributed=snowView.snapshot()
+        snowView.advance(at:now+561*0.04,density:density)
+        snowView.protectWindows(protectedWindows,frame:field.frame)
         let after=snowView.snapshot()
-        let down=zip(before,after).filter { $0.position.y > $1.position.y }.count
-        let quarters=Set(before.map { min(3,max(0,Int($0.position.y/max(1,field.frame.height)*4))) })
-        guard before.count >= 40, quarters.count == 4, down >= before.count*9/10,
-              before.contains(where:{$0.size>10}), before.contains(where:{$0.size<5})
-        else { finish("snow does not cover the screen or fall downward in layers") }
+        let down=zip(distributed,after).filter { $0.position.y > $1.position.y }.count
+        let quarters=Set(distributed.map { min(3,max(0,Int($0.position.y/max(1,field.frame.height)*4))) })
+        guard sawTopFlakes, distributed.count>=40, quarters.count==4, down>=distributed.count*9/10,
+              distributed.contains(where:{$0.size>10}), distributed.contains(where:{$0.size<5})
+        else { finish("snow does not cross the physical edge or fall downward in layers") }
         _ = applicationShouldHandleReopen(NSApp,hasVisibleWindows:false)
+        guard let installedVersion,versionLabel?.stringValue.contains("v"+installedVersion)==true,
+              let versionLabel,let root=panel?.contentView,versionReminder?.isHidden==false,
+              smokeSeenVersion==installedVersion else { finish("first open lacks the accurate installed version and update reminder") }
+        root.layoutSubtreeIfNeeded()
+        guard root.bounds.contains(versionLabel.convert(versionLabel.bounds,to:root))
+        else { finish("the small version label is outside the controls") }
+        panel?.orderOut(nil)
+        showControls()
+        guard versionReminder?.isHidden==true,versionLabel.stringValue.contains("v"+installedVersion)
+        else { finish("the installed version reminder repeated after reopening") }
         let initialLanguage=language
         let expected=["English","繁體中文","简体中文"]
         let localizedToggle=["Enable Snow","開啟飄雪","开启飘雪"]

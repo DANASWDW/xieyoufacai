@@ -23,6 +23,9 @@ final class SnowfallView: NSView {
     private var lastOcclusion: [CGRect]?
     private var lastBounds=CGRect.null
     var userWind: CGFloat=0
+    // The grains traverse the physical top of the display. The menu-bar body
+    // hides them until they emerge below it; the slim top overlay shows births.
+    var hiddenTopInset:CGFloat=0
     override var isOpaque: Bool { false }
 
     override init(frame: NSRect) {
@@ -77,7 +80,11 @@ final class SnowfallView: NSView {
         guard lastOcclusion != windows || lastBounds != frame else { return }
         lastOcclusion=windows;lastBounds=frame
         CATransaction.begin();CATransaction.setDisableActions(true)
-        if let exposed=WindowLedges.airborneMask(size:frame.size,origin:frame.origin,appWindows:windows) {
+        var covers=windows
+        if hiddenTopInset>0 {
+            covers.append(CGRect(x:frame.minX,y:frame.maxY-hiddenTopInset,width:frame.width,height:hiddenTopInset))
+        }
+        if let exposed=WindowLedges.airborneMask(size:frame.size,origin:frame.origin,appWindows:covers) {
             occlusionMask.frame=bounds
             occlusionMask.fillColor=CGColor(gray:0,alpha:1)
             occlusionMask.path=exposed
@@ -106,7 +113,7 @@ final class SnowfallView: NSView {
         defer { CATransaction.commit() }
         if density != appliedDensity {
             let target=max(1,Int(min(730,max(12,bounds.width*bounds.height/4700))*CGFloat(density)/100))
-            // Populate all heights on launch and when increasing density; recycled flakes enter at the top.
+            // New and recycled grains enter above the physical top edge.
             let existing=grains.count
             while grains.count < target {
                 let roll=Int.random(in:0..<100)
@@ -121,7 +128,7 @@ final class SnowfallView: NSView {
                 sprite.contentsScale=2
                 let phase=CGFloat.random(in:0...6.28)
                 let fraction=(CGFloat(grains.count-existing)+CGFloat.random(in:0..<1))/CGFloat(max(1,target-existing))
-                let y=fraction*bounds.height
+                let y=bounds.height+size*0.35+fraction*106
                 let x=CGFloat.random(in:0...bounds.width)
                 sprite.position=CGPoint(x:x,y:y)
                 root.addSublayer(sprite)
@@ -145,7 +152,7 @@ final class SnowfallView: NSView {
             s.y-=s.speed*dt
             if i%3 == 0, ledges?.catchFlake(x:s.x,from:before,to:s.y) != nil { s.y = -12 }
             if s.y < -10 {
-                s.y=bounds.height+10+CGFloat.random(in:0...50)
+                s.y=bounds.height+s.layer.bounds.height*0.35+CGFloat.random(in:0...58)
                 s.x = .random(in:-9...bounds.width+9)
             }
             if s.x < -14 { s.x=bounds.width+13 }
@@ -159,5 +166,14 @@ final class SnowfallView: NSView {
 
     func snapshot() -> [(position: CGPoint, size: CGFloat)] {
         grains.map { ($0.layer.position,$0.layer.bounds.width) }
+    }
+
+    func edgeFlakes(in band:CGRect) -> [(point:CGPoint,radius:CGFloat)] {
+        grains.compactMap { grain in
+            let radius=min(1.45,max(0.52,grain.layer.bounds.width*0.063))
+            guard grain.x>=band.minX+radius,grain.x<=band.maxX-radius,
+                  grain.y>=band.minY-radius,grain.y<=band.maxY+radius else {return nil}
+            return (CGPoint(x:grain.x-band.minX,y:grain.y-band.minY),radius)
+        }
     }
 }
