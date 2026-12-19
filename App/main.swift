@@ -1268,7 +1268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .flatMap(gifts).filter { !$0.landed }
             let settled=stride(from:CGFloat(0),through:CGFloat(30),by:0.2)
                 .flatMap(gifts).filter { $0.landed }
-            guard DockSantaDelivery.interval==30,
+            guard DockSantaDelivery.giftCount>=50,DockSantaDelivery.interval==30,
                   route.sleigh(at:first-0.01)==nil,gifts(-0.01).isEmpty,
                   route.sleigh(at:first+29.999)==nil,
                   route.sleigh(at:first+30)?.direction == -1,
@@ -1287,15 +1287,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             collector.advance(to:299,delivery:delivery,home:0.49)
             let original=delivery.drops(cycle:0)
             let waiting=collector.pending.filter { $0.landedAt<=299 }
-            guard waiting.count>=90,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
+            guard original.count>=50,waiting.count>=450,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
                   collector.layers.isEmpty,collector.firstPickupAge==nil else {
                 finish("gifts disappeared or were picked up before five minutes on the snow")
             }
-            collector.advance(to:920,delivery:delivery,home:0.49)
+            var outingStarts:[CGFloat]=[]
+            for second in 300...1700 {
+                collector.advance(to:CGFloat(second),delivery:delivery,home:0.49)
+                if let outing=collector.lastOuting,outingStarts.last != outing {
+                    outingStarts.append(outing)
+                    guard collector.pending.filter({$0.landedAt<=CGFloat(second)}).count>=DockGiftCollector.groundReserve
+                    else { finish("the collector left the snowy ground bare") }
+                }
+            }
+            let gaps=zip(outingStarts,outingStarts.dropFirst()).map { $1-$0 }
             let inHand: Int
             if case .tossing=collector.task {inHand=1} else {inHand=0}
             guard let first=collector.firstPickupAge,first>=300,
-                  collector.sides==Set([-1,1]),collector.layers.count>140,
+                  collector.sides==Set([-1,1]),collector.layers.count>140,gaps.count>=12,
+                  gaps.allSatisfy({abs($0-90)<0.12}),
                   CGFloat(collector.layers.count)*DockGiftCollector.layerHeight>1080,
                   collector.layers.count+collector.pending.count+inHand==collector.nextCycle*DockSantaDelivery.giftCount else {
                 finish("gift collection must reach both sides, preserve all parcels and grow above screen height")
@@ -1303,7 +1313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let giftScene=DockWinterView(frame:CGRect(x:0,y:0,width:1050,height:180))
         giftScene.advance(at:0,density:150)
-        giftScene.advance(at:930,density:150)
+        giftScene.advance(at:1700,density:150)
         let tower=DockGiftTowerView(frame:CGRect(x:0,y:0,width:1050,height:260))
         tower.scene=giftScene;tower.sceneOffset=180
         let towerFrame=CGRect(x:0,y:180,width:1050,height:260)
