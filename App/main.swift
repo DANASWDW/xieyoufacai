@@ -74,6 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var videoScene = true
     private var dockWinter = true
     private var dockStage: NSWindow?
+    private var giftTowerWindow:NSWindow?
+    private var drawnGiftLayers = -1
+    private var giftTossWasVisible = false
     private var dockCadence = SceneCadence(interval: 1.15)
     private var dockFrame = DockFrameTracker()
     private var lightsMode = 1
@@ -475,10 +478,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func removeDockStage() {
+        giftTowerWindow?.orderOut(nil)
+        giftTowerWindow=nil
+        drawnGiftLayers = -1
+        giftTossWasVisible=false
         dockStage?.orderOut(nil)
         dockStage = nil
         dockFrame.reset()
         dockCadence.reset()
+    }
+
+    private func updateGiftTower(_ view:DockWinterView,on stage:NSWindow) {
+        let deck=stage.frame
+        let desktopTop=stage.screen?.visibleFrame.maxY ?? deck.maxY
+        let top=min(desktopTop,deck.minY+ceil(view.giftUpperTop))
+        guard top>deck.maxY else {
+            giftTowerWindow?.orderOut(nil)
+            giftTowerWindow=nil
+            return
+        }
+        let frame=CGRect(x:deck.minX,y:deck.maxY,width:deck.width,height:top-deck.maxY)
+        let window:NSWindow
+        if let existing=giftTowerWindow {
+            window=existing
+        } else {
+            window=TopEdgeWindow(contentRect:frame,styleMask:.borderless,backing:.buffered,defer:false)
+            window.isReleasedWhenClosed=false;window.isOpaque=false;window.backgroundColor = .clear
+            window.hasShadow=false;window.hidesOnDeactivate=false;window.ignoresMouseEvents=true
+            window.animationBehavior = .none
+            window.level=stage.level
+            window.collectionBehavior=stage.collectionBehavior
+            window.contentView=DockGiftTowerView(frame:CGRect(origin:.zero,size:frame.size))
+            giftTowerWindow=window
+            drawnGiftLayers = -1
+        }
+        guard let tower=window.contentView as? DockGiftTowerView else {return}
+        tower.scene=view;tower.sceneOffset=deck.height
+        if window.frame != frame {window.setFrame(frame,display:false)}
+        tower.protect(protectedWindows,frame:frame)
+        if drawnGiftLayers != view.giftCollector.layers.count || view.giftIsFlying || giftTossWasVisible {
+            tower.needsDisplay=true
+        }
+        drawnGiftLayers=view.giftCollector.layers.count
+        giftTossWasVisible=view.giftIsFlying
+        if !window.isVisible {window.orderFrontRegardless()}
     }
 
     private func updateDockStage() {
@@ -552,6 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { v.retainRelayWindows(Set(sceneWindows.map(\.id))) }
             if let (from,to)=sweepPoints(for:stage) { v.sweep(from:from,to:to,shovel:sweepTool==2) }
             v.advance(at:now,density:density)
+            updateGiftTower(v,on:stage)
         }
         for w in frostFields {
             guard let frost=(w.contentView as? SnowfallView)?.frost else { continue }
@@ -1162,6 +1206,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timingView.advance(at:72.0,density:75)
         guard timingView.weatherTime==60,DockWeather.direction(at:timingView.weatherTime)==(-1),timingView.model.clock<1
         else { finish("dropped frames delay the minute change") }
+        for width:CGFloat in [220,590,1100,1700,3200] {
+            let route=DockSantaDelivery(width:width,height:DockWinterLayout.height,ground:DockWinterLayout.base)
+            let first=DockSantaDelivery.firstFlight, half=route.duration/2
+            let right=route.sleigh(at:first+half),left=route.sleigh(at:first+DockSantaDelivery.interval+half)
+            func gifts(_ elapsed:CGFloat) -> [DockSantaDelivery.Gift] {
+                route.gifts(at:first+elapsed,snowHeight:{_ in 3})
+            }
+            let falling=stride(from:half-1,through:half+1,by:0.15)
+                .flatMap(gifts).filter { !$0.landed }
+            let settled=stride(from:CGFloat(0),through:CGFloat(30),by:0.2)
+                .flatMap(gifts).filter { $0.landed }
+            guard DockSantaDelivery.interval==30,
+                  route.sleigh(at:first-0.01)==nil,gifts(-0.01).isEmpty,
+                  route.sleigh(at:first+29.999)==nil,
+                  route.sleigh(at:first+30)?.direction == -1,
+                  route.sleigh(at:first+60)?.direction==1,
+                  right?.direction==1,left?.direction == -1,
+                  let y=right?.y,y>125,y+42*DockSantaDelivery.spriteScale<DockWinterLayout.height,
+                  !falling.isEmpty,falling.allSatisfy({$0.y>DockWinterLayout.base+3}),
+                  Set(settled.map(\.index)).count==DockSantaDelivery.giftCount,Set(settled.map(\.style)).count==5,
+                  settled.allSatisfy({$0.x>0 && $0.x<width && (0...3.61).contains($0.y-DockWinterLayout.base-3)}) else {
+                finish("Santa delivery must fly both ways and drop five gift styles that settle on the Dock")
+            }
+        }
+        for width:CGFloat in [260,1100,3200] {
+            let delivery=DockSantaDelivery(width:width,height:180,ground:43)
+            var collector=DockGiftCollector(seed:13)
+            collector.advance(to:299,delivery:delivery,home:0.49)
+            let original=delivery.drops(cycle:0)
+            let waiting=collector.pending.filter { $0.landedAt<=299 }
+            guard waiting.count>=90,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
+                  collector.layers.isEmpty,collector.firstPickupAge==nil else {
+                finish("gifts disappeared or were picked up before five minutes on the snow")
+            }
+            collector.advance(to:920,delivery:delivery,home:0.49)
+            let inHand: Int
+            if case .tossing=collector.task {inHand=1} else {inHand=0}
+            guard let first=collector.firstPickupAge,first>=300,
+                  collector.sides==Set([-1,1]),collector.layers.count>140,
+                  CGFloat(collector.layers.count)*DockGiftCollector.layerHeight>1080,
+                  collector.layers.count+collector.pending.count+inHand==collector.nextCycle*DockSantaDelivery.giftCount else {
+                finish("gift collection must reach both sides, preserve all parcels and grow above screen height")
+            }
+        }
+        let giftScene=DockWinterView(frame:CGRect(x:0,y:0,width:1050,height:180))
+        giftScene.advance(at:0,density:150)
+        giftScene.advance(at:930,density:150)
+        let tower=DockGiftTowerView(frame:CGRect(x:0,y:0,width:1050,height:260))
+        tower.scene=giftScene;tower.sceneOffset=180
+        let towerFrame=CGRect(x:0,y:180,width:1050,height:260)
+        tower.protect([],frame:towerFrame)
+        guard giftScene.giftTowerTop>1080,
+              let towerPixels=tower.bitmapImageRepForCachingDisplay(in:tower.bounds) else {
+            finish("tall gift tower fixture unavailable")
+        }
+        tower.cacheDisplay(in:tower.bounds,to:towerPixels)
+        let middle=towerPixels.pixelsHigh/2
+        let towerRows=(middle-12)...(middle+12)
+        func towerHasPaint(_ bitmap:NSBitmapImageRep) -> Bool {
+            towerRows.contains { y in
+                (0..<bitmap.pixelsWide).contains { x in (bitmap.colorAt(x:x,y:y)?.alphaComponent ?? 0)>0.2 }
+            }
+        }
+        tower.protect([towerFrame],frame:towerFrame)
+        guard let blocked=tower.bitmapImageRepForCachingDisplay(in:tower.bounds) else { finish("tower mask fixture unavailable") }
+        tower.cacheDisplay(in:tower.bounds,to:blocked)
+        guard towerHasPaint(towerPixels),!towerHasPaint(blocked)
+        else { finish("gift tower was clipped at the Dock or ignored an overlapping app window") }
         let firstLandings=DockWeather.landings(after:0,through:10)
         let laterLandings=DockWeather.landings(after:60,through:70)
         guard firstLandings.count==6,laterLandings.count==6,
