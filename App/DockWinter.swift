@@ -368,7 +368,7 @@ struct DockSantaDelivery {
 }
 
 struct DockGiftCollector {
-    static let minimumRest:CGFloat=300
+    static let minimumRest:CGFloat=180
     static let outingInterval:CGFloat=90
     static let outingLimit=12
     static let groundReserve=40
@@ -896,7 +896,7 @@ final class DockWinterView: NSView {
         }
         let previousPass=model.pass, previousTruck=model.truck
         var sceneActors: Set<DockResident> = [.star,.gary,.sandy]
-        if giftCollector.outside || weatherTime>=230 {sceneActors.insert(.crab)}
+        if giftCollector.outside || weatherTime>=DockGiftCollector.minimumRest-70 {sceneActors.insert(.crab)}
         let reserved=relayOccupied || waitingForRelay
         let traffic=model.roadOccupied || relayOccupied
         let clearing=patrick.wantsRoad || patrick.onRoad || reserved

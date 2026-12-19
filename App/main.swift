@@ -1275,12 +1275,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for width:CGFloat in [260,1100,3200] {
             let delivery=DockSantaDelivery(width:width,height:180,ground:43)
             var collector=DockGiftCollector(seed:13)
-            collector.advance(to:299,delivery:delivery,home:0.49)
+            collector.advance(to:179,delivery:delivery,home:0.49)
             let original=delivery.drops(cycle:0)
-            let waiting=collector.pending.filter { $0.landedAt<=299 }
-            guard original.count==15,waiting.count>=135,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
+            let waiting=collector.pending.filter { $0.landedAt<=179 }
+            guard original.count==15,waiting.count>=75,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
                   collector.layers.isEmpty,collector.firstPickupAge==nil else {
-                finish("gifts disappeared or were picked up before five minutes on the snow")
+                finish("gifts disappeared or were picked up before three minutes on the snow")
             }
             var outingStarts:[CGFloat]=[]
             var firstWalk:DockGiftCollector.Walk?
@@ -1289,7 +1289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             var maximumStack=0
             var previousWalk:DockGiftCollector.Walk?
             var previousFraction:CGFloat?
-            for tick in 3000...36000 {
+            for tick in 1800...36000 {
                 let second=CGFloat(tick)/10
                 collector.advance(to:second,delivery:delivery,home:0.49)
                 if let walk=collector.walk {
@@ -1318,7 +1318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let inHand=(collector.toss==nil ? 0 : 1)+(collector.held==nil ? 0 : 1)
             guard let firstWalk,firstWalk.from==0.49,(firstWalk.to<0 || firstWalk.to>1),
                   sawEnd,sawTwoClaws else { finish("collector must carry one parcel while throwing another and vanish at the edge") }
-            guard let first=collector.firstPickupAge,first>=300,
+            guard let first=collector.firstPickupAge,first>=180,firstWalk.born<230,
                   collector.sides==Set([-1,1]),maximumStack>=1,collector.carriedOffCount>35,gaps.count>=12,
                   gaps.allSatisfy({abs($0-90)<0.12}),
                   collector.carriedOffCount+collector.layers.count+collector.pending.count+inHand==collector.nextCycle*DockSantaDelivery.giftCount else {
@@ -1327,9 +1327,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let plowDelivery=DockSantaDelivery(width:1100,height:180,ground:43)
         var plowGifts=DockGiftCollector(seed:19)
-        plowGifts.advance(to:299,delivery:plowDelivery,home:0.49,canLeave:false)
-        plowGifts.sweep(from:0,to:1,at:299,reach:0.03)
-        guard plowGifts.sweptCount==0 else { finish("plow cleared new gifts before five minutes") }
+        plowGifts.advance(to:179,delivery:plowDelivery,home:0.49,canLeave:false)
+        plowGifts.sweep(from:0,to:1,at:179,reach:0.03)
+        guard plowGifts.sweptCount==0 else { finish("plow cleared new gifts before three minutes") }
         plowGifts.advance(to:630,delivery:plowDelivery,home:0.49,canLeave:false)
         let sweptFrom=plowGifts.pending
         plowGifts.sweep(from:0.24,to:0.63,at:630,reach:0.025)
@@ -1337,7 +1337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let removed=sweptFrom.filter {!remaining.contains($0.id)}
         guard !removed.isEmpty,removed.count==plowGifts.sweptCount,!plowGifts.plowCargo.isEmpty,
               plowGifts.pending.filter({$0.landedAt<=630}).count>=DockGiftCollector.groundReserve,
-              removed.allSatisfy({$0.landedAt<=330 && (0.215...0.655).contains($0.fraction)}) else {
+              removed.allSatisfy({$0.landedAt<=450 && (0.215...0.655).contains($0.fraction)}) else {
             finish("plow must carry older gifts along its actual sweep without stripping the snow")
         }
         plowGifts.emptyPlowCargo()
@@ -1346,7 +1346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         giftScene.advance(at:0,density:150)
         var frameTime:CGFloat=0
         var expectedX:CGFloat=0
-        for tick in 3000...4800 {
+        for tick in 1800...3300 {
             frameTime=CGFloat(tick)/10
             giftScene.advance(at:Double(frameTime),density:150)
             if giftScene.giftCollector.layers.count>=3,let x=giftScene.giftTowerX,(80...970).contains(x) {
