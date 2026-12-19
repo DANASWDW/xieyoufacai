@@ -1268,7 +1268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .flatMap(gifts).filter { !$0.landed }
             let settled=stride(from:CGFloat(0),through:CGFloat(30),by:0.2)
                 .flatMap(gifts).filter { $0.landed }
-            guard DockSantaDelivery.giftCount>=50,DockSantaDelivery.interval==30,
+            guard DockSantaDelivery.giftCount==35,DockSantaDelivery.interval==30,
                   route.sleigh(at:first-0.01)==nil,gifts(-0.01).isEmpty,
                   route.sleigh(at:first+29.999)==nil,
                   route.sleigh(at:first+30)?.direction == -1,
@@ -1287,13 +1287,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             collector.advance(to:299,delivery:delivery,home:0.49)
             let original=delivery.drops(cycle:0)
             let waiting=collector.pending.filter { $0.landedAt<=299 }
-            guard original.count>=50,waiting.count>=450,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
+            guard original.count==35,waiting.count>=330,Set(original.map(\.id)).isSubset(of:Set(waiting.map(\.id))),
                   collector.layers.isEmpty,collector.firstPickupAge==nil else {
                 finish("gifts disappeared or were picked up before five minutes on the snow")
             }
             var outingStarts:[CGFloat]=[]
-            for second in 300...1700 {
-                collector.advance(to:CGFloat(second),delivery:delivery,home:0.49)
+            var firstWalk:DockGiftCollector.Walk?
+            var sawTwoClaws=false
+            var sawEnd=false
+            var previousWalk:DockGiftCollector.Walk?
+            var previousFraction:CGFloat?
+            for tick in 3000...36000 {
+                let second=CGFloat(tick)/10
+                collector.advance(to:second,delivery:delivery,home:0.49)
+                if let walk=collector.walk {
+                    if firstWalk==nil {firstWalk=walk}
+                    if collector.held != nil && collector.toss != nil {sawTwoClaws=true}
+                    let current=walk.fraction(at:second)
+                    if let previous=previousFraction,previousWalk?.born==walk.born,
+                       (current-previous)*CGFloat(walk.side)<=0 {
+                        finish("collector stopped or turned back while picking up")
+                    }
+                    previousFraction=current;previousWalk=walk
+                } else if let old=previousWalk {
+                    sawEnd=sawEnd || (second>=old.ends && (old.to<0 || old.to>1))
+                    previousWalk=nil;previousFraction=nil
+                }
                 if let outing=collector.lastOuting,outingStarts.last != outing {
                     outingStarts.append(outing)
                     guard collector.pending.filter({$0.landedAt<=CGFloat(second)}).count>=DockGiftCollector.groundReserve
@@ -1301,8 +1320,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             let gaps=zip(outingStarts,outingStarts.dropFirst()).map { $1-$0 }
-            let inHand: Int
-            if case .tossing=collector.task {inHand=1} else {inHand=0}
+            let inHand=(collector.toss==nil ? 0 : 1)+(collector.held==nil ? 0 : 1)
+            guard let firstWalk,firstWalk.from==0.49,(firstWalk.to<0 || firstWalk.to>1),
+                  sawEnd,sawTwoClaws else { finish("collector must carry one parcel while throwing another and vanish at the edge") }
             guard let first=collector.firstPickupAge,first>=300,
                   collector.sides==Set([-1,1]),collector.layers.count>140,gaps.count>=12,
                   gaps.allSatisfy({abs($0-90)<0.12}),
@@ -1311,9 +1331,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 finish("gift collection must reach both sides, preserve all parcels and grow above screen height")
             }
         }
+        let plowDelivery=DockSantaDelivery(width:1100,height:180,ground:43)
+        var plowGifts=DockGiftCollector(seed:19)
+        plowGifts.advance(to:299,delivery:plowDelivery,home:0.49,canLeave:false)
+        plowGifts.sweep(from:0,to:1,at:299,reach:0.03)
+        guard plowGifts.sweptCount==0 else { finish("plow cleared new gifts before five minutes") }
+        plowGifts.advance(to:630,delivery:plowDelivery,home:0.49,canLeave:false)
+        let sweptFrom=plowGifts.pending
+        plowGifts.sweep(from:0.24,to:0.63,at:630,reach:0.025)
+        let remaining=Set(plowGifts.pending.map(\.id))
+        let removed=sweptFrom.filter {!remaining.contains($0.id)}
+        guard !removed.isEmpty,removed.count==plowGifts.sweptCount,!plowGifts.plowCargo.isEmpty,
+              plowGifts.pending.filter({$0.landedAt<=630}).count>=DockGiftCollector.groundReserve,
+              removed.allSatisfy({$0.landedAt<=330 && (0.215...0.655).contains($0.fraction)}) else {
+            finish("plow must carry older gifts along its actual sweep without stripping the snow")
+        }
+        plowGifts.emptyPlowCargo()
+        guard plowGifts.plowCargo.isEmpty else { finish("plow cargo lingered after the pass") }
         let giftScene=DockWinterView(frame:CGRect(x:0,y:0,width:1050,height:180))
         giftScene.advance(at:0,density:150)
-        giftScene.advance(at:1700,density:150)
+        giftScene.advance(at:3600,density:150)
         let tower=DockGiftTowerView(frame:CGRect(x:0,y:0,width:1050,height:260))
         tower.scene=giftScene;tower.sceneOffset=180
         let towerFrame=CGRect(x:0,y:180,width:1050,height:260)

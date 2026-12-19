@@ -263,7 +263,7 @@ struct DockPlowRelay {
 struct DockSantaDelivery {
     static let interval: CGFloat = 30
     static let firstFlight: CGFloat = 5
-    static let giftCount = 50
+    static let giftCount = 35
     static let spriteScale: CGFloat = 0.86
     private static let offscreen: CGFloat = 132
 
@@ -368,112 +368,159 @@ struct DockSantaDelivery {
 }
 
 struct DockGiftCollector {
-    static let minimumRest: CGFloat=300
-    static let outingInterval: CGFloat=90
+    static let minimumRest:CGFloat=300
+    static let outingInterval:CGFloat=90
     static let outingLimit=12
     static let groundReserve=40
-    static let layerHeight: CGFloat=8.8
-    struct Walk { var from:CGFloat; var to:CGFloat; var born:CGFloat; var ends:CGFloat }
+    static let maturePlowReserve=24
+    static let layerHeight:CGFloat=8.8
+    static let handTime:CGFloat=0.28
+
+    struct Pickup {
+        let drop:DockSantaDelivery.Drop
+        let time:CGFloat
+    }
+    struct Walk {
+        let from:CGFloat
+        let to:CGFloat
+        let born:CGFloat
+        let ends:CGFloat
+        let side:Int
+        var pickups:[Pickup]
+        func fraction(at time:CGFloat) -> CGFloat {
+            let p=min(1,max(0,(time-born)/(ends-born)))
+            return from+(to-from)*p
+        }
+    }
     struct Throw {
         let drop:DockSantaDelivery.Drop
         let born:CGFloat
+        let release:CGFloat
         let ends:CGFloat
+        let from:CGFloat
     }
-    enum Task {
-        case indoors
-        case walking(Walk,DockSantaDelivery.Drop?)
-        case tossing(Throw)
-    }
+
     private(set) var pending:[DockSantaDelivery.Drop]=[]
     private(set) var layers:[UInt8]=[]
-    private(set) var task:Task = .indoors
-    private(set) var facing:CGFloat=1
+    private(set) var walk:Walk?
+    private(set) var held:DockSantaDelivery.Drop?
+    private(set) var toss:Throw?
+    private(set) var sweptCount=0
+    private(set) var plowCargo:[DockSantaDelivery.Drop]=[]
     private(set) var doorUntil:CGFloat=0
     private(set) var nextCycle=0
     private(set) var firstPickupAge:CGFloat?
     private(set) var lastOuting:CGFloat?
-    private(set) var sides = Set<Int>()
-    var outside:Bool {if case .indoors=task {return false};return true}
-    private var timestamp:CGFloat=0
-    private var side=1
-    private var count=0
+    private(set) var sides=Set<Int>()
+    var outside:Bool {walk != nil}
+    private var clockTicks=0
     private var nextOuting:CGFloat=0
     private var rng:UInt64
     init(seed:UInt64) {rng=seed}
 
-    private func walkTime(_ from:CGFloat,_ to:CGFloat,width:CGFloat) -> CGFloat {
-        max(0.18,abs(to-from)*width/max(68,width*0.085))
-    }
-
-    private mutating func walk(from:CGFloat,to:CGFloat,at now:CGFloat,width:CGFloat,target:DockSantaDelivery.Drop?) {
-        let distance=abs(to-from)*width
-        if distance>1 {facing=to>from ? 1 : -1}
-        let duration=walkTime(from,to,width:width)
-        task = .walking(.init(from:from,to:to,born:now,ends:now+duration),target)
-    }
-
-    private mutating func nextStop(from:CGFloat, home:CGFloat, at now:CGFloat, width:CGFloat) {
-        let candidates=pending.prefix(280).filter {
-            $0.landedAt+Self.minimumRest<=now && ($0.fraction<home ? -1 : 1)==side
-        }
-        if count<Self.outingLimit,pending.indices.contains(Self.groundReserve),
-           pending[Self.groundReserve].landedAt<=now,let target=candidates.min(by:{
-            abs($0.fraction-from)+$0.landedAt*0.000003 < abs($1.fraction-from)+$1.landedAt*0.000003
-           }),now+walkTime(from,target.fraction,width:width)+walkTime(target.fraction,home,width:width)+4<nextOuting {
-            walk(from:from,to:target.fraction,at:now,width:width,target:target)
-        } else {
-            walk(from:from,to:home,at:now,width:width,target:nil)
-        }
-    }
-
     mutating func advance(to now:CGFloat, delivery:DockSantaDelivery, home:CGFloat, canLeave:Bool=true) {
-        guard now>=timestamp,delivery.width>200 else {return}
-        // Fixed steps keep pickup deadlines correct even when a display frame is skipped.
-        while timestamp+0.1<=now+0.000001 {
-            timestamp+=0.1
+        guard delivery.width>200,now>=0 else {return}
+        let targetTick=Int(floor(now*10+0.000001))
+        while clockTicks<targetTick {
+            clockTicks+=1
+            let time=CGFloat(clockTicks)/10
             let cycleStart=DockSantaDelivery.firstFlight+CGFloat(nextCycle)*DockSantaDelivery.interval
-            if timestamp>=cycleStart {
-                pending.append(contentsOf:delivery.drops(cycle:nextCycle).sorted { $0.landedAt<$1.landedAt })
+            if time>=cycleStart {
+                pending.append(contentsOf:delivery.drops(cycle:nextCycle).sorted {$0.landedAt<$1.landedAt})
                 nextCycle+=1
             }
-            step(at:timestamp,home:home,width:delivery.width,canLeave:canLeave)
+            step(at:time,home:home,width:delivery.width,canLeave:canLeave)
         }
+    }
+
+    private var hasSpareGift:Bool {pending.indices.contains(Self.groundReserve)}
+    private func canTake(at time:CGFloat) -> Bool {
+        hasSpareGift && pending[Self.groundReserve].landedAt<=time
+    }
+
+    private mutating func beginThrow(_ drop:DockSantaDelivery.Drop, at now:CGFloat, along walk:Walk, width:CGFloat) {
+        let release=now+Self.handTime
+        let from=walk.fraction(at:release)+CGFloat(walk.side)*10/width
+        let flight:CGFloat=0.75+min(0.50,CGFloat(layers.count)*0.013)
+        toss = .init(drop:drop,born:now,release:release,ends:release+flight,from:from)
     }
 
     private mutating func step(at now:CGFloat,home:CGFloat,width:CGFloat,canLeave:Bool) {
-        switch task {
-        case .indoors:
-            guard canLeave,now>=nextOuting,pending.indices.contains(5),
-                  pending[5].landedAt+Self.minimumRest<=now,let oldest=pending.first else {return}
-            let eligible=pending.prefix(140).filter {$0.landedAt+Self.minimumRest<=now}
-            rng = rng &* 2862933555777941757 &+ 3037000493
-            let hasLeft=eligible.contains {$0.fraction<home}
-            let hasRight=eligible.contains {$0.fraction>=home}
-            if hasLeft && hasRight {
-                side=(rng>>61)&1==0 ? -1 : 1
-            } else {
-                side=oldest.fraction<home ? -1 : 1
-            }
-            sides.insert(side)
-            count=0; doorUntil=now+0.65
-            lastOuting=now;nextOuting=now+Self.outingInterval
-            nextStop(from:home,home:home,at:now,width:width)
-        case let .walking(walk,target):
-            guard now>=walk.ends else {return}
-            guard let target,let i=pending.firstIndex(where:{$0.id==target.id}) else {
-                doorUntil=now+0.55;task = .indoors;return
-            }
-            pending.remove(at:i)
-            if firstPickupAge==nil {firstPickupAge=now-target.landedAt}
-            let flight:CGFloat=0.82+min(0.64,CGFloat(layers.count)*0.013)
-            task = .tossing(.init(drop:target,born:now,ends:now+flight))
-        case let .tossing(toss):
-            guard now>=toss.ends else {return}
+        if let toss,now>=toss.ends {
             layers.append(UInt8(toss.drop.style))
-            count+=1
-            nextStop(from:toss.drop.fraction,home:home,at:now,width:width)
+            self.toss=nil
+        }
+
+        if var walk {
+            // The crab stays in motion throughout: pickup and throw are hand poses, not extra stops.
+            if let next=walk.pickups.first,now>=next.time {
+                walk.pickups.removeFirst()
+                if canTake(at:now),let i=pending.firstIndex(where:{$0.id==next.drop.id}) {
+                    let item=pending.remove(at:i)
+                    if firstPickupAge==nil {firstPickupAge=now-item.landedAt}
+                    if held==nil {held=item}
+                    else if toss==nil {beginThrow(item,at:now,along:walk,width:width)}
+                    else {
+                        // The fixed hand rhythm normally prevents overlap. Preserve the parcel if delayed.
+                        pending.insert(item,at:i)
+                    }
+                }
+            }
+            if now>=walk.ends-0.63,toss==nil,let last=held {
+                beginThrow(last,at:now,along:walk,width:width)
+                held=nil
+            }
+            if now>=walk.ends,held==nil {self.walk=nil}
+            else {self.walk=walk}
+            return
+        }
+
+        guard canLeave,now+0.000001>=nextOuting,canTake(at:now),pending.indices.contains(5),
+              pending[5].landedAt+Self.minimumRest<=now else {return}
+        let eligible=pending.prefix(280).filter {$0.landedAt+Self.minimumRest<=now}
+        let hasLeft=eligible.contains {$0.fraction<home}
+        let hasRight=eligible.contains {$0.fraction>=home}
+        guard hasLeft || hasRight else {return}
+        rng = rng &* 2862933555777941757 &+ 3037000493
+        let side=hasLeft && hasRight ? ((rng>>61)&1==0 ? -1 : 1) : (hasLeft ? -1 : 1)
+        let end=side<0 ? -24/width : 1+24/width
+        let duration=max(10.5,abs(end-home)*width/max(60,width*0.051))
+        let candidates=eligible.filter {($0.fraction-home)*CGFloat(side)>0}
+            .sorted { side<0 ? $0.fraction>$1.fraction : $0.fraction<$1.fraction }
+        var pickups:[Pickup]=[]
+        for parcel in candidates {
+            // The leading claw reaches a parcel a few points before the body crosses it.
+            let reaching=(parcel.fraction-home-CGFloat(side)*7/width)/(end-home)*duration
+            guard reaching>=0.40,reaching<=duration-2.15,
+                  reaching+now-(pickups.last?.time ?? -1000)>=1.62 else {continue}
+            pickups.append(.init(drop:parcel,time:now+reaching))
+            if pickups.count>=Self.outingLimit {break}
+        }
+        guard !pickups.isEmpty else {return}
+        sides.insert(side);doorUntil=now+0.65
+        lastOuting=now;nextOuting=now+Self.outingInterval
+        walk = .init(from:home,to:end,born:now,ends:now+duration,side:side,pickups:pickups)
+    }
+
+    mutating func sweep(from:CGFloat,to:CGFloat,at now:CGFloat,reach:CGFloat) {
+        guard abs(to-from)>0.000001,canTake(at:now) else {return}
+        let lower=min(from,to)-reach, upper=max(from,to)+reach
+        let reserved=Set(walk?.pickups.map { $0.drop.id } ?? [])
+        var i=0
+        while i<pending.count && pending.indices.contains(Self.maturePlowReserve) &&
+              pending[Self.maturePlowReserve].landedAt+Self.minimumRest<=now &&
+              pending[i].landedAt+Self.minimumRest<=now && canTake(at:now) {
+            let item=pending[i]
+            if item.fraction>=lower,item.fraction<=upper,!reserved.contains(item.id) {
+                pending.remove(at:i)
+                sweptCount+=1
+                plowCargo.append(item)
+                if plowCargo.count>5 {plowCargo.removeFirst()}
+            } else {i+=1}
         }
     }
+
+    mutating func emptyPlowCargo() {plowCargo.removeAll(keepingCapacity:true)}
 }
 
 struct DockWinterModel {
@@ -723,9 +770,14 @@ final class DockWinterView: NSView {
         ball.roll(swept:removed*0.55,distance:abs(x-old),dt:lastRelayX==nil ? 0:dt)
         // The blade sweeps only the distance actually travelled, never the rail behind its landing point.
         leafLitter.scoop(from:old/width,to:x/width,reach:0.45/width)
+        giftCollector.sweep(from:(old+direction*13)/width,to:(x+direction*13)/width,
+                            at:weatherTime,reach:9/width)
         lastRelayX=x
         relayPaint=(x,direction,ball)
-        if sample.done {self.relay=nil;relayPaint=nil;lastRelayX=nil;leafLitter.finishPass()}
+        if sample.done {
+            self.relay=nil;relayPaint=nil;lastRelayX=nil;leafLitter.finishPass()
+            giftCollector.emptyPlowCargo()
+        }
     }
 
     private var last: Double?
@@ -792,7 +844,7 @@ final class DockWinterView: NSView {
     private func giftGround(_ x:CGFloat) -> CGFloat {ground+1.6+model.surface(at:x/max(1,bounds.width))*0.85}
     private var giftTowerBase:CGFloat {giftGround(giftTowerX)}
     var giftTowerTop:CGFloat {giftTowerBase+CGFloat(giftCollector.layers.count)*DockGiftCollector.layerHeight+16}
-    var giftIsFlying:Bool {if case .tossing=giftCollector.task {return true};return false}
+    var giftIsFlying:Bool {giftCollector.toss != nil}
     var giftUpperTop:CGFloat {giftTowerTop+(giftIsFlying ? 42 : 0)}
     private let powderInset:CGFloat=0
     private var falling: [FallingGrain] = []
@@ -828,22 +880,10 @@ final class DockWinterView: NSView {
         if weatherStart==nil { weatherStart=time }
         let lastWeather=weatherTime
         weatherTime=CGFloat(max(0,time-(weatherStart ?? time)))
+        let sweptBefore=giftCollector.sweptCount
         if bounds.width>200 {
             giftCollector.advance(to:weatherTime,delivery:santaDelivery,home:giftHome/bounds.width,
                                   canLeave:!neighbors.actors.contains(.crab))
-            let paintTick=floor(weatherTime*5)
-            if paintTick != giftDisplayTick {
-                giftDisplayTick=paintTick
-                // Nearby parcels naturally cover each other, but none are removed from the collector's ledger.
-                // Paint the visible top parcel of each small patch of accumulated gifts.
-                let slots=max(20,min(78,Int(bounds.width/12)))
-                var visible=Array<DockSantaDelivery.Drop?>(repeating:nil,count:slots)
-                for parcel in giftCollector.pending.suffix(420) where weatherTime>=parcel.landedAt+0.38 {
-                    let slot=min(slots-1,max(0,Int(parcel.fraction*CGFloat(slots))))
-                    visible[slot]=parcel
-                }
-                visibleGroundGifts=visible.compactMap {$0}
-            }
         }
         leafLitter.add(DockWeather.landings(after:max(lastWeather,weatherTime-2),through:weatherTime))
         let route=sandyRoute
@@ -876,8 +916,24 @@ final class DockWinterView: NSView {
             let origin=Self.trafficInset+direction*19
             leafLitter.scoop(from:(origin+old*route)/bounds.width,to:(origin+model.truck*route)/bounds.width,
                              reach:15/bounds.width)
+            giftCollector.sweep(from:(origin+old*route)/bounds.width,to:(origin+model.truck*route)/bounds.width,
+                                at:weatherTime,reach:12/bounds.width)
         }
-        if previousPass == .plowing && model.pass == .settling { leafLitter.finishPass() }
+        if previousPass == .plowing && model.pass == .settling {
+            leafLitter.finishPass()
+            giftCollector.emptyPlowCargo()
+        }
+        let paintTick=floor(weatherTime*5)
+        if bounds.width>200 && (paintTick != giftDisplayTick || sweptBefore != giftCollector.sweptCount) {
+            giftDisplayTick=paintTick
+            let slots=max(20,min(78,Int(bounds.width/12)))
+            var visible=Array<DockSantaDelivery.Drop?>(repeating:nil,count:slots)
+            for parcel in giftCollector.pending.suffix(420) where weatherTime>=parcel.landedAt+0.38 {
+                let slot=min(slots-1,max(0,Int(parcel.fraction*CGFloat(slots))))
+                visible[slot]=parcel
+            }
+            visibleGroundGifts=visible.compactMap {$0}
+        }
         if let pick=sandyLeaf,weatherTime-pick.born>=DockSandyRoute.flightTime { sandyLeaf=nil }
         sandyPickup()
         let span=bounds.width-powderInset*2
@@ -1777,7 +1833,13 @@ final class DockWinterView: NSView {
         }
     }
 
-    private func residentSprite(_ r: DockResident, gait: CGFloat, wearScarf: Bool=true) {
+    private struct GiftClaws {
+        let carriedStyle:Int?
+        let reach:CGFloat
+        let raise:CGFloat
+    }
+
+    private func residentSprite(_ r: DockResident, gait: CGFloat, wearScarf: Bool=true, giftClaws:GiftClaws?=nil) {
         func paint(_ h: UInt32) -> NSColor {
             NSColor(srgbRed:CGFloat((h>>16)&255)/255,green:CGFloat((h>>8)&255)/255,blue:CGFloat(h&255)/255,alpha:1)
         }
@@ -1894,10 +1956,21 @@ final class DockWinterView: NSView {
                 box(-6.5,6.5,13,5,1.3,pants)
                 for x in [-3.3,3.3] { path([(x,17),(x,24)],base,2);oval(x-2,21,4,6,snow);oval(x,23,1.8,2.9,ink) }
                 for side in [-1.0,1.0] {
-                    let hand=side*9.4+stride.handX(side), y=13.5+stride.handY(side)
+                    var hand=side*9.4+stride.handX(side), y=13.5+stride.handY(side)
+                    if let giftClaws {
+                        if side<0,giftClaws.carriedStyle != nil { hand = -10.0;y=12.3 }
+                        if side>0 {
+                            hand=hand+5*giftClaws.reach+4*giftClaws.raise
+                            y=y*(1-giftClaws.reach)+0.7*giftClaws.reach+12*giftClaws.raise
+                        }
+                    }
                     path([(side*5,12),(side*7,11.3),(hand,y)],base,2.2)
                     oval(hand-3.8,y,7.6,5.8,base)
                     shape([(hand,y+5.8),(hand+2*side,y+5.8),(hand+side,y+2)],ink)
+                    if side<0,let style=giftClaws?.carriedStyle {
+                        pose(hand-1.2,y+2.4,0.85,0.85,angle:-6) {deliveryGift(style)}
+                        oval(hand-0.7,y+1.8,3.6,2.9,base)
+                    }
                 }
             case .plankton:
                 oval(-4,6,8,18,base);oval(-3,14.2,6,5,gold);oval(0,15,2,3,red)
@@ -3162,45 +3235,50 @@ final class DockWinterView: NSView {
                 }
             }
         }
-        guard case let .tossing(toss)=giftCollector.task else {return}
-        let time=max(0,weatherTime-toss.born)
-        let x0=toss.drop.fraction*bounds.width
-        let y0=giftGround(x0)
-        let pickup:CGFloat=0.18
-        if time<pickup {
-            let y=y0+14*time/pickup
+        guard let toss=giftCollector.toss else {return}
+        let launchX=toss.from*bounds.width
+        if weatherTime<toss.release {
+            let progress=min(1,max(0,(weatherTime-toss.born)/(toss.release-toss.born)))
+            let actor=giftCollector.walk
+            let x0=toss.drop.fraction*bounds.width
+            let handX=actor.map { $0.fraction(at:weatherTime)*bounds.width+CGFloat($0.side)*10 } ?? launchX
+            let x=x0+(handX-x0)*progress
+            let ground=giftGround(x), y=ground+18*progress
             if y>=bottom-16 && y<=top {
-                pose(x0,y,angle:toss.drop.tilt*(1-time/pickup)) { deliveryGift(toss.drop.style) }
+                pose(x,y,angle:toss.drop.tilt*(1-progress)) { deliveryGift(toss.drop.style) }
             }
             return
         }
-        let progress=min(1,max(0,(time-pickup)/(toss.ends-toss.born-pickup)))
+        let progress=min(1,max(0,(weatherTime-toss.release)/(toss.ends-toss.release)))
         let index=CGFloat(giftCollector.layers.count)
         let x1=giftTowerX+2.1*sin(index*0.92)
-        let y1=base+index*step
-        let y=y0+14+(y1-y0-14)*progress+39*sin(progress*CGFloat.pi)
+        let y0=giftGround(launchX)+18, y1=base+index*step
+        let y=y0+(y1-y0)*progress+39*sin(progress*CGFloat.pi)
         guard y>=bottom-16 && y<=top else {return}
-        let x=x0+(x1-x0)*progress
+        let x=launchX+(x1-launchX)*progress
         pose(x,y,angle:52*sin(progress*CGFloat.pi*2)) { deliveryGift(toss.drop.style) }
     }
 
     private func paintGiftCollector() {
-        let x:CGFloat, gait:CGFloat, lift:CGFloat
-        switch giftCollector.task {
-        case .indoors: return
-        case let .walking(walk,_):
-            let progress=min(1,max(0,(weatherTime-walk.born)/(walk.ends-walk.born)))
-            x=(walk.from+(walk.to-walk.from)*progress)*bounds.width
-            gait=abs(walk.to-walk.from)*bounds.width*progress/ResidentStride.stepDistance
-            lift=0
-        case let .tossing(toss):
-            x=toss.drop.fraction*bounds.width;gait=0
-            let p=min(1,max(0,(weatherTime-toss.born)/0.34))
-            lift = -2.8*sin(p*CGFloat.pi*2)
-        }
+        guard let walk=giftCollector.walk else {return}
+        let x=walk.fraction(at:weatherTime)*bounds.width
+        let gait=abs(x-walk.from*bounds.width)/ResidentStride.stepDistance
+        let approach=walk.pickups.first.map { max(0,min(1,1-($0.time-weatherTime)/0.32)) } ?? 0
+        let action=giftCollector.toss.map { max(0,1-abs(weatherTime-$0.release)/0.29) } ?? 0
         let scale=min(0.90,max(0.32,(bounds.width-2*Self.trafficInset)*0.09/67))
-        pose(x,giftGround(x)+lift,giftCollector.facing*scale,scale) {
-            residentSprite(.crab,gait:gait)
+        let claws=GiftClaws(carriedStyle:giftCollector.held?.style,reach:approach,raise:action)
+        pose(x,giftGround(x),CGFloat(walk.side)*scale,scale) {
+            residentSprite(.crab,gait:gait,giftClaws:claws)
+        }
+    }
+
+    private func paintPlowGifts(blade:CGFloat) {
+        for (i,parcel) in giftCollector.plowCargo.enumerated() {
+            let x=blade+4.5+CGFloat(i%3)*6.3
+            let y=2.4+CGFloat(i/3)*5.9+0.9*abs(sin(weatherTime*9+CGFloat(i)))
+            pose(x,y,0.73,0.73,angle:parcel.tilt+7*sin(weatherTime*5+CGFloat(i))) {
+                deliveryGift(parcel.style)
+            }
         }
     }
 
@@ -3386,9 +3464,8 @@ final class DockWinterView: NSView {
             pose(gift.x,gift.y,angle:gift.angle) { deliveryGift(gift.style) }
             g.restoreGState()
         }
-        let carriedGift:Int?
-        if case let .tossing(toss)=giftCollector.task {carriedGift=toss.drop.id} else {carriedGift=nil}
-        for parcel in visibleGroundGifts where parcel.id != carriedGift {
+        for parcel in visibleGroundGifts
+            where parcel.id != giftCollector.toss?.drop.id && parcel.id != giftCollector.held?.id {
             let x=parcel.fraction*w
             let y=giftGround(x)
             oval(x-6,y-0.8,12,2.8,ink.withAlphaComponent(0.30))
@@ -3441,6 +3518,7 @@ final class DockWinterView: NSView {
             pose(x,base+1,direction,1) {
                 plow()
                 drawPlowBall(model.ball,blade:22)
+                paintPlowGifts(blade:22)
                 for (i,leaf) in leafLitter.cargo.suffix(5).enumerated() {
                     let j=CGFloat(i)
                     let bounce=abs(sin(t*10.5+j*2.1))*2.5
@@ -3461,6 +3539,7 @@ final class DockWinterView: NSView {
             pose(relayPaint.x,y,relayPaint.direction,1) {
                 g.draw(truck,in:CGRect(x:-16.5,y:-1,width:33,height:20))
                 drawPlowBall(relayPaint.ball,blade:13)
+                paintPlowGifts(blade:13)
                 for i in 0..<6 {
                     let f=(t*3.3+CGFloat(i)/6).truncatingRemainder(dividingBy:1)
                     oval(15+15*f,1+sin(f * .pi)*8,3-f,2,snow.withAlphaComponent(0.9-f*0.65))
