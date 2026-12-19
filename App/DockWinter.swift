@@ -1930,7 +1930,7 @@ final class DockWinterView: NSView {
             let dx=stride.footX(side),dy=stride.footY(side)
             let x=side*2.9+dx
             let width: CGFloat=r == .plankton ? 1.55 : 2.6
-            path([(hip,7+stride.torsoLift),(hip+dx*0.49+dy*0.15,4.35+dy*0.59),(x,1.05+dy)],pants,width)
+            path([(hip,7+stride.torsoLift),(hip+dx*0.49+dy*0.15,4.35+dy*0.59),(x,1.05+dy)],r == .crab ? paint(0xce3036) : pants,width)
             oval(x-1.3,dy-0.25,r == .plankton ? 3.1 : 4.5,r == .plankton ? 1.55 : 2.05,ink)
         }
         func arms(_ x: CGFloat,_ y: CGFloat,_ reach: CGFloat,_ width: CGFloat,_ tint: NSColor) {
@@ -1961,7 +1961,69 @@ final class DockWinterView: NSView {
                 box(-5,7,10,10,2,paint(0xd8a265)); oval(-9,14,18,14,ink);oval(-8.1,14.8,16.2,12.5,base)
                 face(18);oval(0.5,13.5,4.3,6.1,base)
                 arms(4.9,13,8.5,1.8,base)
-            case .crab,.larry:
+            case .crab:
+                let red=paint(0xe93636),light=paint(0xff6053),edge=paint(0x672026)
+                let blue=paint(0x99d9ee),seam=paint(0x3d709f)
+                let violet=paint(0x8170b4),darkViolet=paint(0x4b3f78)
+                // The two tall, pale eyes and the broad red head remain visible above both claws.
+                for side:CGFloat in [-1,1] {
+                    let x=side*4.7
+                    path([(side*3.6,20.5),(x,27.2)],edge,3.9)
+                    path([(side*3.6,20.5),(x,27.2)],red,2.45)
+                    oval(x-2.8,23.7,5.6,9.4,edge)
+                    oval(x-2.23,24.26,4.46,8.3,paint(0xe0efb8))
+                    oval(x-0.65,26.5,1.54,4.1,ink)
+                    oval(x-0.45,29.2,0.7,0.83,snow)
+                    path([(x-1.7,32.3),(x-2.15,34.0)],edge,0.68)
+                    path([(x+1.24,32.0),(x+1.77,33.63)],edge,0.68)
+                }
+                oval(-9.8,12.0,19.6,12.5,edge)
+                oval(-9.1,12.52,18.2,11.29,red)
+                // Pointed, upturned nose, grin and cheek crease.
+                shape([(1.3,20.0),(5.0,20.9),(11.9,21.9),(10.0,18.5),(6.5,17.0),(2.5,17.1)],edge)
+                shape([(1.9,20.0),(5.1,20.55),(10.97,21.31),(8.84,18.71),(5.8,17.55),(2.5,17.59)],light)
+                shape([(-6.2,19.0),(-3.0,17.6),(1.54,17.15),(4.04,18.0),(2.0,14.72),(-2.78,14.82)],edge)
+                shape([(-5.78,18.65),(-2.7,17.48),(2.78,17.5),(1.5,16.6),(-3.56,16.66)],snow)
+                path([(-6.85,18.15),(-6.1,19.2),(-5.25,19.5)],edge,0.60)
+                // Short-sleeved blue shirt, folded collar and purple trousers with a gold buckle.
+                box(-7.9,5.5,15.8,6.9,2,darkViolet)
+                box(-7.2,5.9,14.4,5.8,1.65,violet)
+                shape([(-8.1,14),(-5.6,15.35),(5.6,15.35),(8.1,14),(7.8,9.5),(-7.8,9.5)],seam)
+                shape([(-8.0,13.5),(-5.6,14.83),(5.6,14.83),(8,13.5),(7.2,10.15),(-7.2,10.15)],blue)
+                shape([(-5.6,15.0),(-0.55,14.23),(-3.07,11.7)],paint(0xd3f2f7))
+                shape([(5.6,15.0),(0.55,14.23),(3.07,11.7)],paint(0xd3f2f7))
+                box(-7.55,8.15,15.1,2.02,0.38,ink)
+                box(-2.15,7.77,4.3,2.79,0.43,paint(0xffcf54))
+                box(-1.37,8.37,2.74,1.53,0.23,ink)
+                path([(0,9.08),(1.7,9.08)],paint(0xffcf54),0.60)
+                for side:CGFloat in [-1,1] {
+                    var hand=side*12.6+stride.handX(side),y=12.9+stride.handY(side)
+                    var tilt=side*11.0
+                    if let claws=giftClaws {
+                        if side<0,claws.carrying {hand = -15;y=11.4;tilt = -26}
+                        if side>0 {
+                            let idle=9.4+stride.handX(side)
+                            hand=idle*(1-claws.reach)+claws.pickX*claws.reach+5*claws.raise
+                            y=(13.5+stride.handY(side))*(1-claws.reach)+0.2*claws.reach+12*claws.raise
+                            tilt=11-53*claws.reach+21*claws.raise
+                        }
+                    }
+                    let elbow=side*10.8+(hand-side*12.0)*0.32
+                    path([(side*6.35,13.25),(elbow,11.7),(hand,y+2.15)],edge,3.62)
+                    path([(side*6.35,13.25),(elbow,11.7),(hand,y+2.15)],red,2.32)
+                    path([(side*6.35,13.25),(side*8.75,12.57)],blue,3.53)
+                    pose(hand,y,side,1,angle:tilt) {
+                        // Forked silhouettes rather than the old small oval hands.
+                        shape([(-3.6,-0.45),(-5.7,1.3),(-6.55,4.65),(-5.14,7.75),
+                               (-2.06,9.48),(1.55,9.7),(4.68,8.2),(6.24,5.69),(4.82,4.76),
+                               (2.5,5.45),(1.67,4.66),(5.85,3.79),(5.22,1.37),(2.15,-0.52)],edge)
+                        shape([(-3.17,0.22),(-5.06,1.79),(-5.86,4.61),(-4.55,7.42),
+                               (-1.87,8.9),(1.37,9.06),(4.13,7.79),(5.44,5.88),(4.65,5.37),
+                               (2.47,6.05),(0.78,4.5),(5.15,3.33),(4.5,1.69),(1.98,0.14)],red)
+                        path([(-4.25,4.12),(-3.68,6.07),(-1.64,7.60),(0.64,7.96)],light,0.9)
+                    }
+                }
+            case .larry:
                 oval(-8.5,6,17,15,ink);oval(-8,6.7,16,14.2,base)
                 box(-6.5,6.5,13,5,1.3,pants)
                 for x in [-3.3,3.3] { path([(x,17),(x,24)],base,2);oval(x-2,21,4,6,snow);oval(x,23,1.8,2.9,ink) }
@@ -3302,7 +3364,7 @@ final class DockWinterView: NSView {
         let claws=GiftClaws(carrying:giftCollector.held != nil,reach:reach,raise:raise,pickX:pickX)
         let scale=giftCollectorScale
         pose(x,giftGround(x),CGFloat(walk.side)*scale,scale) {
-            residentSprite(.crab,gait:gait,giftClaws:claws)
+            residentSprite(.crab,gait:gait,wearScarf:false,giftClaws:claws)
         }
     }
 
